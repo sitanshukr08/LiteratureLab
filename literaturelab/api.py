@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .core import Corpus, InputError
+from .sessions import SessionNotFoundError, SessionStore, UNSET
 from .synthesis import Synthesis, ProviderError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,20 @@ class Query(BaseModel):
     strategy: Literal['dense', 'hybrid', 'adaptive'] = 'adaptive'
     refresh: bool = False
     provider: Literal['auto', 'gemini', 'groq'] | None = None
+
+
+class SessionCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    paper_ids: list[str] = Field(default_factory=list, max_length=30)
+    provider: Literal['auto', 'gemini', 'groq'] = 'auto'
+    strategy: Literal['dense', 'hybrid', 'adaptive'] = 'adaptive'
+
+
+class SessionUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    paper_ids: list[str] | None = Field(default=None, max_length=30)
+    provider: Literal['auto', 'gemini', 'groq'] | None = None
+    strategy: Literal['dense', 'hybrid', 'adaptive'] | None = None
 
 
 def _register_boundaries(app: FastAPI):
@@ -46,6 +61,10 @@ def _register_boundaries(app: FastAPI):
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
         response.headers['Cache-Control'] = 'no-store' if request.url.path.startswith('/api/') else 'no-cache'
         return response
+
+    @app.exception_handler(SessionNotFoundError)
+    async def session_not_found(request, exc):
+        return JSONResponse({'error': str(exc)}, status_code=404)
 
     @app.exception_handler(InputError)
     async def input_error(request, exc):
@@ -123,13 +142,45 @@ def _register_routes(app: FastAPI, library: Corpus, engine: Synthesis):
         return FileResponse(ROOT / 'web/index.html')
 
 
+def _register_session_routes(app: FastAPI, sessions: SessionStore):
+    @app.post('/api/sessions')
+    def create_session(payload: SessionCreate):
+        return sessions.create_session(payload.paper_ids, payload.provider, payload.strategy)
+
+    @app.get('/api/sessions')
+    def list_sessions():
+        return sessions.list_sessions()
+
+    @app.get('/api/sessions/{session_id}')
+    def get_session(session_id: str):
+        return sessions.get_session(session_id)
+
+    @app.patch('/api/sessions/{session_id}')
+    def update_session(session_id: str, payload: SessionUpdate):
+        fields = payload.model_fields_set
+        if 'paper_ids' in fields and payload.paper_ids is None:
+            raise InputError('paper_ids must be a list of paper IDs.')
+        if 'provider' in fields and payload.provider is None:
+            raise InputError('provider must be auto, gemini, or groq.')
+        if 'strategy' in fields and payload.strategy is None:
+            raise InputError('strategy must be dense, hybrid, or adaptive.')
+        return sessions.update_session(
+            session_id,
+            paper_ids=payload.paper_ids if 'paper_ids' in fields else UNSET,
+            provider=payload.provider if 'provider' in fields else UNSET,
+            strategy=payload.strategy if 'strategy' in fields else UNSET,
+        )
+
+
 def create_app(corpus=None):
     app = FastAPI(title='LiteratureLab', version='0.2.0', docs_url='/api/docs', redoc_url=None)
     library = corpus or Corpus(ROOT / 'data')
     engine = Synthesis(library)
-    app.state.corpus, app.state.engine = library, engine
+    sessions = SessionStore(library)
+    app.state.corpus, app.state.engine, app.state.sessions = library, engine, sessions
     _register_boundaries(app)
     _register_routes(app, library, engine)
+    _register_session_routes(app, sessions)
     app.mount('/assets', StaticFiles(directory=ROOT / 'web', check_dir=False), name='assets')
     return app
 
