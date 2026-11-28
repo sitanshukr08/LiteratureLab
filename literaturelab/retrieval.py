@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from .core import InputError, normalize
+from .common import InputError, normalize
 
 
 def normalize_question(question):
@@ -140,7 +140,7 @@ def _select_evidence(nodes, vectors, query, allowed, target, interpreted, strate
     return selected, used, excerpts, truncations, table_context_map, prior
 
 
-def search_corpus(db_ctx, embedder, papers: list[dict], question: str, paper_ids=None, strategy='adaptive'):
+def search_corpus(db_ctx, embedder, load_papers, question: str, paper_ids=None, strategy='adaptive'):
     """Execute dense, hybrid, or adaptive retrieval with existing budgets and trace fields."""
     started = time.perf_counter()
     if not isinstance(question, str) or len(question) > 1200:
@@ -150,6 +150,7 @@ def search_corpus(db_ctx, embedder, papers: list[dict], question: str, paper_ids
         raise InputError('Ask a question between 1 and 1200 characters.')
     if strategy not in {'dense', 'hybrid', 'adaptive'}:
         raise InputError('Unknown retrieval strategy.')
+    papers = load_papers()
     known = {p['id'] for p in papers}
     if paper_ids and not set(paper_ids) <= known:
         raise InputError('One or more selected papers no longer exist.')
@@ -180,7 +181,8 @@ def search_corpus(db_ctx, embedder, papers: list[dict], question: str, paper_ids
         lexical_start = time.perf_counter()
         terms = question_terms(interpreted)
         match = ' OR '.join('"' + t + '"' for t in terms)
-        indices = {n['id']: i for i, n in enumerate(nodes) if i in set(candidates)}
+        candidate_set = set(candidates)
+        indices = {n['id']: i for i, n in enumerate(nodes) if i in candidate_set}
         lexical = []
         if strategy != 'dense' and match and indices:
             eligible = list(indices)

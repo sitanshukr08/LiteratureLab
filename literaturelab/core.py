@@ -3,26 +3,14 @@ from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
-import re
 import sqlite3
 import threading
-import unicodedata
 
 import numpy as np
 
-
-class InputError(ValueError):
-    pass
-
-
-def normalize(text):
-    return re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', text)).strip()
-
-
-INDEX_POLICY_VERSION = 'v2-appendix-evidence'
-
-from .pdf_ingest import extract_paper_records  # noqa: E402
-from .retrieval import (  # noqa: E402,F401
+from .common import INDEX_POLICY_VERSION, InputError, normalize  # noqa: F401
+from .pdf_ingest import extract_paper_records
+from .retrieval import (  # noqa: F401
     broad_question,
     normalize_question,
     overview_question,
@@ -123,4 +111,4 @@ class Corpus:
             (self.root / 'pdfs' / f'{paper_id}.pdf').unlink(missing_ok=True)
 
     def search(self, question, paper_ids=None, strategy='adaptive'):
-        return search_corpus(self.db, self.embedder, self.papers(), question, paper_ids, strategy)
+        return search_corpus(self.db, self.embedder, self.papers, question, paper_ids, strategy)

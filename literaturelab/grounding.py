@@ -1,7 +1,7 @@
 """Source-span extraction, page provenance, and claim grounding checks."""
 import re
 
-from .core import normalize
+from .common import normalize
 
 
 def source_spans(text):

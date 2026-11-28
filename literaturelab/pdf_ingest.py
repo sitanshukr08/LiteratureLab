@@ -6,7 +6,7 @@ import re
 
 import pymupdf
 
-from .core import INDEX_POLICY_VERSION, InputError, normalize
+from .common import INDEX_POLICY_VERSION, InputError, normalize
 
 
 def _detect_body_size(doc) -> float:
