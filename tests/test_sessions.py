@@ -1,9 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi.testclient import TestClient
 import pytest
 
 from literaturelab.api import create_app
 from literaturelab.core import Corpus, InputError
-from literaturelab.sessions import SessionNotFoundError, SessionStore
+from literaturelab.sessions import SessionStore
 from test_core import FakeEmbedder, pdf_bytes
 
 
@@ -25,11 +27,12 @@ def test_persistence_across_restart_and_legacy_db_compatibility(tmp_path):
     store = SessionStore(corpus)
     s = store.create_session([p1['id']])
     t1 = store.begin_turn(s['id'], 'First question?')
-    store.complete_turn(s['id'], t1['id'], outcome='answer', result={'claims': [{'text': 'Fact 1.', 'evidence': [{'paper_id': p1['id'], 'pages': [1], 'quote': 'Recursive retrieval'}]}]})
+    store.complete_turn(s['id'], t1['id'], expected_attempt=t1['attempt'], outcome='answer',
+                        result={'claims': [{'text': 'Fact 1.', 'evidence': [{'paper_id': p1['id'], 'pages': [1], 'quote': 'Recursive retrieval'}]}]})
     t2 = store.begin_turn(s['id'], 'Follow up?')
-    store.complete_turn(s['id'], t2['id'], outcome='answer', result={'claims': [{'text': 'Fact 2.', 'evidence': []}]})
+    store.complete_turn(s['id'], t2['id'], expected_attempt=t2['attempt'], outcome='answer',
+                        result={'claims': [{'text': 'Fact 2.', 'evidence': []}]})
 
-    # Reopen via new Corpus and SessionStore instances
     reopened_corpus = Corpus(tmp_path, FakeEmbedder())
     reopened_store = SessionStore(reopened_corpus)
     loaded = reopened_store.get_session(s['id'])
@@ -41,14 +44,24 @@ def test_persistence_across_restart_and_legacy_db_compatibility(tmp_path):
         assert db.execute('SELECT COUNT(*) FROM cache').fetchone()[0] == 1
 
 
-def test_session_isolation_and_scope_validation(env):
+def test_session_isolation_scope_validation_and_context_guards(env):
     corpus, store, p1, p2 = env
     s1 = store.create_session([p1])
     s2 = store.create_session([p2])
     t1 = store.begin_turn(s1['id'], 'Question for one')
-    store.complete_turn(s1['id'], t1['id'], outcome='answer', context={'referent_paper_ids': [p1], 'pending': 'clarify'})
+    # Active processing turn blocks incompatible scope/preference updates
     with pytest.raises(InputError):
-        store.complete_turn(s2['id'], t1['id'], outcome='answer')
+        store.update_session(s1['id'], paper_ids=[p2])
+    # Out-of-scope or malformed context cannot complete a turn
+    with pytest.raises(InputError):
+        store.complete_turn(s1['id'], t1['id'], expected_attempt=t1['attempt'], outcome='answer',
+                            context={'referent_paper_ids': [p2], 'pending': None})
+    assert store.get_session(s1['id'])['turns'][0]['status'] == 'processing'
+
+    store.complete_turn(s1['id'], t1['id'], expected_attempt=t1['attempt'], outcome='answer',
+                        context={'referent_paper_ids': [p1], 'pending': 'clarify'})
+    with pytest.raises(InputError):
+        store.complete_turn(s2['id'], t1['id'], expected_attempt=1, outcome='answer')
     with pytest.raises(InputError):
         store.create_session(['missing-paper'])
     with pytest.raises(InputError):
@@ -63,36 +76,60 @@ def test_session_isolation_and_scope_validation(env):
     assert len(updated['turns']) == 1
 
 
-def test_turn_lifecycle_retry_and_restart_recovery(env):
-    corpus, store, p1, _ = env
+def test_turn_lifecycle_mandatory_attempt_retry_reset_and_concurrent_exclusivity(env):
+    corpus, store, p1, p2 = env
     s = store.create_session([p1])
-    t1 = store.begin_turn(s['id'], 'Initial question')
+    t1 = store.begin_turn(s['id'], 'Initial question', resolved_query='old resolved query')
+    with pytest.raises(TypeError):
+        store.complete_turn(s['id'], t1['id'], outcome='answer')
+    with pytest.raises(TypeError):
+        store.fail_turn(s['id'], t1['id'], 'Quota reached')
+    with pytest.raises(InputError):
+        store.complete_turn(s['id'], t1['id'], expected_attempt=t1['attempt'], outcome='error', result={'claims': []})
     with pytest.raises(InputError):
         store.begin_turn(s['id'], 'Concurrent turn')
-    store.fail_turn(s['id'], t1['id'], 'Quota reached')
+
+    store.fail_turn(s['id'], t1['id'], 'Quota reached', expected_attempt=t1['attempt'])
     loaded = store.get_session(s['id'])
     assert loaded['turns'][0]['status'] == 'failed' and loaded['turns'][0]['result'] is None
+    store.update_session(s['id'], paper_ids=[p2])
 
-    retried = store.retry_last_turn(s['id'])
-    assert retried['id'] == t1['id'] and retried['attempt'] == 2 and retried['message'] == 'Initial question'
+    # Concurrent retry across two independent SessionStore instances: only one succeeds
+    store_b = SessionStore(Corpus(corpus.root, FakeEmbedder()))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(st.retry_last_turn, s['id']) for st in (store, store_b)]
+        outcomes = []
+        for f in futures:
+            try:
+                outcomes.append(('ok', f.result()))
+            except InputError as exc:
+                outcomes.append(('err', str(exc)))
+    oks = [val for kind, val in outcomes if kind == 'ok']
+    errs = [val for kind, val in outcomes if kind == 'err']
+    assert len(oks) == 1 and len(errs) == 1
+    retried = oks[0]
+    assert retried['id'] == t1['id'] and retried['attempt'] == 2
+    assert retried['resolved_query'] is None and retried['scope']['paper_ids'] == [p2]
+
     with pytest.raises(InputError):
-        store.complete_turn(s['id'], t1['id'], outcome='answer', expected_attempt=1)
-    store.complete_turn(s['id'], t1['id'], outcome='answer', result={'claims': []}, expected_attempt=2)
+        store.complete_turn(s['id'], t1['id'], expected_attempt=1, outcome='answer')
+    with pytest.raises(InputError):
+        store.fail_turn(s['id'], t1['id'], 'Late error', expected_attempt=1)
+    store.complete_turn(s['id'], t1['id'], expected_attempt=2, outcome='answer', result={'claims': []})
     with pytest.raises(InputError):
         store.retry_last_turn(s['id'])
 
-    # Simulate crash during processing, then restart
     t2 = store.begin_turn(s['id'], 'Interrupted question')
     restarted = SessionStore(corpus)
     after = restarted.get_session(s['id'])
     assert after['turns'][-1]['id'] == t2['id'] and after['turns'][-1]['status'] == 'failed'
 
 
-def test_deleted_source_availability_and_bounded_history(env):
+def test_deleted_source_and_independent_bounded_history_and_unbounded_listing(env):
     corpus, store, p1, p2 = env
     s = store.create_session([p1, p2])
     t1 = store.begin_turn(s['id'], 'Cite paper one')
-    store.complete_turn(s['id'], t1['id'], outcome='answer', result={
+    store.complete_turn(s['id'], t1['id'], expected_attempt=t1['attempt'], outcome='answer', result={
         'claims': [{'text': 'Supported claim.', 'evidence': [{'paper_id': p1, 'pages': [1], 'quote': 'text'}]}]
     })
     corpus.delete(p1)
@@ -102,14 +139,29 @@ def test_deleted_source_availability_and_bounded_history(env):
     assert loaded['unavailable_paper_ids'] == [p1]
     assert loaded['turns'][0]['result']['claims'][0]['evidence'][0]['source_available'] is False
 
-    # Bounded history: 8-message and 2,000-word caps without deleting stored turns
+    # 8-message limit with short turns (6 turns = 12 messages -> 8 returned, 6+1=7 stored)
     for i in range(6):
-        ti = store.begin_turn(s['id'], f'Question {i} ' + ('word ' * 180))
-        store.complete_turn(s['id'], ti['id'], outcome='answer', result={'claims': [{'text': 'Answer ' + ('term ' * 180)}]})
-    window = store.bounded_history(s['id'])
-    assert len(window) <= 8
-    assert sum(len(m['content'].split()) for m in window) <= 2000
+        ti = store.begin_turn(s['id'], f'Short question {i}')
+        store.complete_turn(s['id'], ti['id'], expected_attempt=ti['attempt'], outcome='answer', result={'claims': [{'text': f'Short answer {i}'}]})
+    msg_window = store.bounded_history(s['id'], max_messages=20, max_words=5000)
+    assert len(msg_window) == 8
     assert len(store.get_session(s['id'])['turns']) == 7
+
+    # 2,000-word limit with < 8 messages (3 turns = 6 messages > 2,000 words)
+    s_long = store.create_session([p2])
+    for i in range(3):
+        ti = store.begin_turn(s_long['id'], f'Long q{i} ' + ('a ' * 300))
+        store.complete_turn(s_long['id'], ti['id'], expected_attempt=ti['attempt'], outcome='answer',
+                            result={'claims': [{'text': 'b ' * 500}]})
+    word_window = store.bounded_history(s_long['id'], max_messages=8, max_words=5000)
+    assert len(word_window) < 6
+    assert sum(len(m['content'].split()) for m in word_window) <= 2000
+    assert len(store.get_session(s_long['id'])['turns']) == 3
+
+    # Unbounded session listing (> 50 sessions)
+    for _ in range(52):
+        store.create_session([])
+    assert len(store.list_sessions()) >= 54
 
 
 def test_session_api_endpoints_and_security_boundaries(tmp_path):
