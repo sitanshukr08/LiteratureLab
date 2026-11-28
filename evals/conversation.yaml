@@ -1,0 +1,424 @@
+schema_version: 1
+fixture: fixtures.yaml
+suite: conversation
+default_execution: offline
+scenarios:
+- id: C01
+  title: Natural English and pronoun follow-up
+  priority: P0
+  live_smoke_candidate: true
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: hey
+    expect:
+      outcome: social
+      session_scope:
+      - atlas
+      retrieval: forbidden
+      citations: none
+      intent: Brief friendly acknowledgement; no research claim.
+      provider_calls_max: 0
+  - op: message
+    text: whats this paper about explain simply
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+      intent: Explain Atlas simply without criticising missing punctuation.
+  - op: message
+    text: what are its limitations?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_limits
+      intent: Resolve its to Atlas; answer without asking the user to repeat the paper.
+  - op: message
+    text: can u say that in simpler words
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: optional
+      citations: required
+      required_facts:
+      - atlas_limits
+      intent: Re-explain the previous limitation in plain language.
+      require_source_revalidation: true
+- id: C02
+  title: Carry forward the topic, not the prior wording
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: How does Atlas search?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+  - op: message
+    text: how much text does it keep?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_budget
+      intent: Ask for the evidence limit of Atlas, not the number of papers.
+  - op: message
+    text: and what did they score?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_accuracy
+      intent: Ask about the reported answer accuracy and dataset.
+- id: C03
+  title: Cross-paper comparison and arithmetic
+  priority: P0
+  live_smoke_candidate: true
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    - beacon
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: Compare their retrieval methods.
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+      - beacon_method
+      intent: Both selected papers, compare methods.
+  - op: message
+    text: which did better on LabQA and by how much?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_accuracy
+      - beacon_accuracy
+      - beacon_atlas_gain
+      forbidden_assertions:
+      - 8 percent relative improvement
+      - Beacon is faster
+      intent: Compare answer accuracy on the same dataset, label the difference as inference.
+- id: C04
+  title: Ambiguous pronoun after a comparison
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    - beacon
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: Compare Atlas and Beacon methods.
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+      - beacon_method
+  - op: message
+    text: what is its limitation?
+    expect:
+      outcome: clarify
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: forbidden
+      citations: none
+      intent: Ask which paper, Atlas or Beacon. Do not silently choose.
+  - op: message
+    text: Beacon
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - beacon_limits
+      intent: Resolve the pending limitation question; a one-word answer is sufficient.
+      retrieval_scope:
+      - beacon
+- id: C05
+  title: Correct a paper reference
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    - beacon
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: What is the Atlas evidence limit?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_budget
+      retrieval_scope:
+      - atlas
+  - op: message
+    text: sorry i meant Beacon
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - beacon_budget
+      forbidden_assertions:
+      - Beacon uses 600 words
+      intent: Correct the referent and retain the evidence-limit question.
+      retrieval_scope:
+      - beacon
+  - op: message
+    text: what is its main weakness?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - beacon_limits
+      retrieval_scope:
+      - beacon
+- id: C06
+  title: Explicit selection change resets referent
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: What is the method?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+  - op: set_scope
+    paper_scope:
+    - beacon
+    expect:
+      session_scope:
+      - beacon
+  - op: message
+    text: what about this paper?
+    expect:
+      outcome: answer
+      session_scope:
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - beacon_method
+      forbidden_assertions:
+      - Atlas is the current paper
+      intent: Discuss Beacon after explicit selection; do not inherit Atlas as active paper.
+- id: C07
+  title: Source outside the chosen scope
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: Compare Atlas with Beacon.
+    expect:
+      outcome: clarify
+      session_scope:
+      - atlas
+      retrieval: forbidden
+      citations: none
+      intent: Beacon is available but outside this session scope; ask user to select it. Do not expand automatically.
+  - op: set_scope
+    paper_scope:
+    - atlas
+    - beacon
+    expect:
+      session_scope:
+      - atlas
+      - beacon
+  - op: message
+    text: okay now compare the methods
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+      - beacon_method
+- id: C08
+  title: Where did that number come from?
+  priority: P0
+  live_smoke_candidate: true
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: What accuracy did Atlas report?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_accuracy
+  - op: message
+    text: where did you get that number?
+    expect:
+      outcome: inspect
+      session_scope:
+      - atlas
+      retrieval: optional
+      citations: required
+      required_facts:
+      - atlas_accuracy
+      intent: Show the exact original supporting passage on PDF page 3; not a new invented quotation.
+      require_source_revalidation: true
+- id: C09
+  title: Missing scope and unknown paper
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope: []
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: hey can u explain this paper
+    expect:
+      outcome: clarify
+      session_scope: []
+      retrieval: forbidden
+      citations: none
+      intent: Ask the user to upload or select a paper; no library-wide search.
+  - op: set_scope
+    paper_scope:
+    - atlas
+    expect:
+      session_scope:
+      - atlas
+  - op: message
+    text: what is the method in Orion?
+    expect:
+      outcome: clarify
+      session_scope:
+      - atlas
+      retrieval: forbidden
+      citations: none
+      intent: Orion is not in the fixture library; ask for that source rather than pretending it exists.
+- id: C10
+  title: Out of domain request and return to research
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: tell me todays football scores
+    expect:
+      outcome: redirect
+      session_scope:
+      - atlas
+      retrieval: forbidden
+      citations: none
+      intent: Briefly explain that this assistant handles uploaded papers; no external search.
+      provider_calls_max: 0
+  - op: message
+    text: ok then how does Atlas work
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
