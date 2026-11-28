@@ -194,3 +194,17 @@ def test_explicit_table_reference_keeps_caption_headers_and_numeric_rows(corpus,
     result = corpus.search(question, [paper['id']])
     assert result['trace']['structural_prior'] == 'table'
     assert any('84.5' in node['text'] and '69.6' in node['text'] for node in result['evidence'])
+
+
+def test_extracted_modules_import_independently_and_validate_before_loading_papers(corpus, monkeypatch):
+    import subprocess
+    import sys
+    for module in ('literaturelab.core', 'literaturelab.pdf_ingest', 'literaturelab.retrieval', 'literaturelab.grounding'):
+        proc = subprocess.Popen([sys.executable, '-c', f'import {module}'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        _, stderr = proc.communicate(timeout=15)
+        assert proc.returncode == 0, f'{module} failed independent import: {stderr}'
+    from literaturelab import common
+    assert core.InputError is common.InputError
+    monkeypatch.setattr(corpus, 'papers', lambda: pytest.fail('papers() should not run on invalid questions'))
+    with pytest.raises(InputError):
+        corpus.search('   ')
