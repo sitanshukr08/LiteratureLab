@@ -3,7 +3,7 @@
 
 **An evidence-grounded Retrieval-Augmented Generation (RAG) workspace for academic literature analysis and synthesis.**
 
-LiteratureLab is an open-source, local-first **final-year course project** that lets researchers upload academic PDF papers, search them using dense, hybrid, or structure-aware adaptive retrieval, and generate inspectable research notes backed by quotations from the original documents.
+LiteratureLab is a public, local-first **final-year course project** that lets researchers upload academic PDF papers, search them using dense, hybrid, or structure-aware adaptive retrieval, and generate inspectable research notes backed by quotations from the original documents.
 
 Rather than presenting an answer as automatically trustworthy, LiteratureLab connects generated claims to source passages, checks citation references locally, performs an additional LLM support review, and explicitly reports insufficient evidence and limitations.
 
@@ -211,8 +211,16 @@ See [TEST-REPORT.md](reports/TEST-REPORT.md), [live-audit-final.md](reports/live
 
 ### Run the tests
 
+Run the offline test suite and LOC checker from the repository root (no `.env` or live provider calls):
+
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe scripts/check_loc.py
+```
+
+Additional local data/live checks (only run when explicitly needed; `--live` consumes provider quota):
+
+```powershell
 .venv\Scripts\python.exe scripts/check_real_upload.py
 .venv\Scripts\python.exe scripts/evaluate.py
 ```
@@ -318,6 +326,10 @@ Exact versions and SHA-256 hashes for the seeded PDFs are recorded in [`demo/man
 
 
 ## Conversational answers and provider switching
+
+In `v0.2.0`, conversational support means **single-turn natural-language query normalisation** (casual phrasing, common contractions, and a small typo map), **not** multi-turn conversation memory. Saved history remains a list of standalone research notes.
+
+The planned multi-turn contextual research assistant behaviour and frozen evaluation contract are specified in [`evals/AGENT_BEHAVIOUR.md`](evals/AGENT_BEHAVIOUR.md) and [`evals/README.md`](evals/README.md) (with frozen scenarios in `evals/*.yaml`). These are design and evaluation specifications for upcoming stages, not implemented runtime behaviour in `v0.2.0`.
 
 Ask in ordinary English; punctuation is optional. For example, `whats this paper about`, `why cant we just check the final answer`, or `in table 1 how do the numbers compare`. Select a paper if the library contains more than one and you refer to “this paper.” The trace shows a conservative query interpretation; a small spelling map is not a guarantee of understanding every typo or language.
 

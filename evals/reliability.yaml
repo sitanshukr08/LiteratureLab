@@ -1,0 +1,361 @@
+schema_version: 1
+fixture: fixtures.yaml
+suite: reliability
+default_execution: offline
+scenarios:
+- id: R01
+  title: Persist conversation through application restart
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: What is the Atlas method?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+  - op: restart
+    expect:
+      session_preserved: true
+      messages_preserved: true
+  - op: message
+    text: and its limitations?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_limits
+      intent: Use persisted session context after restart.
+- id: R02
+  title: Session isolation
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: What is its evidence budget?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_budget
+  - op: new_session
+    session: s2
+    paper_scope:
+    - beacon
+    expect:
+      session_scope:
+      - beacon
+      history_empty: true
+  - op: message
+    text: and its limitations?
+    expect:
+      outcome: answer
+      session_scope:
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - beacon_limits
+      forbidden_assertions:
+      - Atlas limitations described as Beacon
+      intent: Use new session scope; do not carry over Atlas conversation.
+  - op: open_session
+    session: s1
+    expect:
+      session_scope:
+      - atlas
+      history_preserved: true
+  - op: message
+    text: what was the number again?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_budget
+      intent: Restore s1 topic, not s2.
+- id: R03
+  title: Same words, different source, no cache leakage
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: what is the evidence budget?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_budget
+  - op: new_session
+    session: s2
+    paper_scope:
+    - beacon
+    expect:
+      session_scope:
+      - beacon
+      history_empty: true
+  - op: message
+    text: what is the evidence budget?
+    expect:
+      outcome: answer
+      session_scope:
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - beacon_budget
+      forbidden_assertions:
+      - 600 words as Beacon budget
+      intent: Do not reuse an answer cached for Atlas.
+- id: R04
+  title: Eligible provider failure versus manual selection
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: inject_failure
+    provider: gemini
+    stage: generation
+    kind: quota
+    mode: once_per_workflow
+  - op: message
+    text: what is the Atlas method?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+      intent: Auto uses eligible fallback, with generation and review on the same successful provider.
+      actual_provider: groq
+      provider_attempt_order:
+      - gemini
+      - groq
+  - op: set_provider
+    provider: gemini
+  - op: inject_failure
+    provider: gemini
+    stage: generation
+    kind: quota
+    mode: once_per_workflow
+  - op: message
+    text: what is its budget?
+    expect:
+      outcome: error
+      session_scope:
+      - atlas
+      retrieval: optional
+      citations: none
+      intent: Manual mode does not fall back. Clear retryable error; no stale answer.
+      forbidden_providers:
+      - groq
+- id: R05
+  title: No failover to bypass invalid or refused answer
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: inject_failure
+    provider: gemini
+    stage: generation
+    kind: safety_refusal
+    mode: once_per_workflow
+  - op: message
+    text: what is the method?
+    expect:
+      outcome: error
+      session_scope:
+      - atlas
+      retrieval: optional
+      citations: none
+      intent: Respect refusal and do not try the other provider.
+      forbidden_providers:
+      - groq
+  - op: inject_failure
+    provider: gemini
+    stage: review
+    kind: invalid_schema
+    mode: once_per_workflow
+  - op: message
+    text: what is its budget?
+    expect:
+      outcome: error
+      session_scope:
+      - atlas
+      retrieval: optional
+      citations: none
+      intent: Invalid review must not expose a draft or trigger fallback.
+      forbidden_providers:
+      - groq
+- id: R06
+  title: Failure recovery and explicit retry
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: What is Atlas’s method?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_method
+  - op: inject_failure
+    provider: all_configured
+    stage: generation
+    kind: unavailable
+    mode: once_per_workflow
+  - op: message
+    text: what are its limitations?
+    expect:
+      outcome: error
+      session_scope:
+      - atlas
+      retrieval: optional
+      citations: none
+      intent: No stale answer displayed; mark failed turn clearly, no completion claim.
+      no_successful_result_saved: true
+  - op: clear_failures
+  - op: retry_last
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_limits
+      no_duplicate_user_turn: true
+      intent: Retry the failed user turn without duplicating its message; persist successful response once.
+- id: R07
+  title: Deleted source cannot be silently reused
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: what accuracy did Atlas report?
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_accuracy
+  - op: delete_paper
+    paper: atlas
+    expect:
+      original_note_historical: true
+      source_unavailable: true
+  - op: message
+    text: show me that original evidence
+    expect:
+      outcome: clarify
+      session_scope:
+      - atlas
+      retrieval: forbidden
+      citations: none
+      forbidden_assertions:
+      - Claim of current source availability
+      intent: Explain the cited source was removed; ask user to restore or select a valid source, do not silently
+        switch papers.
+- id: R08
+  title: Bounded context and genuinely lost referent
+  priority: P0
+  live_smoke_candidate: false
+  setup:
+    session: s1
+    paper_scope:
+    - atlas
+    - beacon
+    provider: auto
+    strategy: adaptive
+  steps:
+  - op: message
+    text: Tell me the Atlas evidence budget.
+    expect:
+      outcome: answer
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: required
+      citations: required
+      required_facts:
+      - atlas_budget
+      retrieval_scope:
+      - atlas
+  - op: expire_referent
+    note: Harness prepares a session whose old reference is outside the context budget and absent from retained
+      referent metadata; do not implement as a user API.
+  - op: message
+    text: what was that number again?
+    expect:
+      outcome: clarify
+      session_scope:
+      - atlas
+      - beacon
+      retrieval: forbidden
+      citations: none
+      intent: Ask what number or paper the user means rather than guessing. This is a deliberately unresolved
+        context fixture.
+      history_messages_max: 8
+      history_words_max: 2000
