@@ -7,15 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PROD_PYTHON_TOTAL_LIMIT = 2200
 FUNCTION_LOC_LIMIT = 80
 
-BASELINE_FILE_EXCEPTIONS = {
-    'literaturelab/core.py': 390,
-    'literaturelab/synthesis.py': 308,
-}
+BASELINE_FILE_EXCEPTIONS = {}
 
 BASELINE_FUNC_EXCEPTIONS = {
-    ('literaturelab/api.py', 'create_app'): 99,
-    ('literaturelab/core.py', 'Corpus.ingest'): 101,
-    ('literaturelab/core.py', 'Corpus.search'): 142,
     ('scripts/browser_check.py', 'main'): 165,
     ('scripts/browser_provider_check.py', 'main'): 171,
 }
