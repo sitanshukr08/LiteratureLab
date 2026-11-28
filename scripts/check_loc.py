@@ -57,6 +57,8 @@ def collect_functions(node: ast.AST, prefix: tuple[str, ...] = ()):
             end = child.end_lineno or child.lineno
             yield qual, end - start + 1
             yield from collect_functions(child, (*prefix, child.name))
+        else:
+            yield from collect_functions(child, prefix)
 
 
 def check_python_ast(rel: str, text: str, func_exceptions: dict, violations: list, inherited: list):

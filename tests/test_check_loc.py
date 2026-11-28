@@ -68,3 +68,26 @@ def test_total_production_python_budget_and_syntax_error(tmp_path):
     (tmp_path / 'literaturelab/broken.py').write_text('def broken(:\n', encoding='utf-8')
     syn = check_loc.check_repo(tmp_path, file_exceptions={}, func_exceptions={})
     assert any('syntax' in v.lower() for v in syn['violations'])
+
+
+def test_control_flow_nested_function_and_async_detected(tmp_path):
+    body_if = '\n'.join(['        x = 1'] * 80)
+    body_try = '\n'.join(['            x = 1'] * 80)
+    code = (
+        'if True:\n'
+        '    def in_if():\n'
+        f'{body_if}\n'
+        '        return x\n'
+        'class Box:\n'
+        '    try:\n'
+        '        async def in_try(self):\n'
+        f'{body_try}\n'
+        '            return x\n'
+        '    except Exception:\n'
+        '        pass\n'
+    )
+    (tmp_path / 'literaturelab').mkdir(parents=True, exist_ok=True)
+    (tmp_path / 'literaturelab/flow.py').write_text(code, encoding='utf-8')
+    result = check_loc.check_repo(tmp_path, file_exceptions={}, func_exceptions={})
+    assert any('flow.py::in_if' in v for v in result['violations'])
+    assert any('flow.py::Box.in_try' in v for v in result['violations'])
