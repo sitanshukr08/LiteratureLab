@@ -7,6 +7,7 @@ import uuid
 
 from .common import InputError
 from .session_helpers import (
+    FAILURE_MESSAGES,
     MAX_HISTORY_MESSAGES,
     MAX_HISTORY_WORDS,
     bounded_history_window,
@@ -58,9 +59,8 @@ class SessionStore:
                 CREATE INDEX IF NOT EXISTS idx_turns_session_seq ON turns(session_id, seq);
             ''')
             db.execute(
-                "UPDATE turns SET status='failed', outcome='error', result=NULL, "
-                "error='Interrupted by application restart. Retry this turn.', updated=? WHERE status='processing'",
-                (now,),
+                "UPDATE turns SET status='failed', outcome='error', result=NULL, error=?, updated=? WHERE status='processing'",
+                (FAILURE_MESSAGES['interrupted'], now),
             )
 
     @contextmanager
@@ -71,18 +71,16 @@ class SessionStore:
                 db.execute('BEGIN IMMEDIATE')
             yield db
 
-    def _available_ids(self) -> set[str]:
-        return {
-            p['id'] for p in self.corpus.papers()
-            if (self.corpus.root / 'pdfs' / f"{p['id']}.pdf").exists()
-        }
+    def _available_ids_in_db(self, db) -> set[str]:
+        rows = db.execute('SELECT id FROM papers').fetchall()
+        return {r[0] for r in rows if (self.corpus.root / 'pdfs' / f'{r[0]}.pdf').exists()}
 
-    def _validate_papers(self, paper_ids) -> list[str]:
+    def _validate_papers(self, paper_ids, db) -> list[str]:
         raw = list(paper_ids or [])
         if len(raw) > 30:
             raise InputError('Select at most 30 papers per session.')
         deduped = list(dict.fromkeys(raw))
-        known = {p['id'] for p in self.corpus.papers()}
+        known = {r[0] for r in db.execute('SELECT id FROM papers').fetchall()}
         if not set(deduped) <= known:
             raise InputError('One or more selected papers do not exist in the library.')
         return deduped
@@ -95,12 +93,14 @@ class SessionStore:
 
     def _format_session(self, row, available: set[str], turns: list[dict] | None = None) -> dict:
         stored = json.loads(row[3])
+        ctx = json.loads(row[6])
+        ctx['referent_paper_ids'] = [pid for pid in ctx.get('referent_paper_ids', []) if pid in available]
         data = {
             'id': row[0], 'created': row[1], 'updated': row[2],
             'paper_ids': stored,
             'available_paper_ids': [pid for pid in stored if pid in available],
             'unavailable_paper_ids': [pid for pid in stored if pid not in available],
-            'provider': row[4], 'strategy': row[5], 'context': json.loads(row[6]),
+            'provider': row[4], 'strategy': row[5], 'context': ctx,
         }
         if turns is not None:
             data['turns'] = turns
@@ -132,19 +132,19 @@ class SessionStore:
 
     def create_session(self, paper_ids=None, provider='auto', strategy='adaptive') -> dict:
         self._validate_prefs(provider, strategy)
-        selected = self._validate_papers(paper_ids)
         sid, now, ctx = uuid.uuid4().hex, _now(), _default_context()
         with self.lock, self._db(immediate=True) as db:
+            selected = self._validate_papers(paper_ids, db)
             db.execute(
                 'INSERT INTO sessions(id,created,updated,paper_ids,provider,strategy,context) VALUES (?,?,?,?,?,?,?)',
                 (sid, now, now, json.dumps(selected), provider, strategy, json.dumps(ctx)),
             )
             row = db.execute('SELECT id,created,updated,paper_ids,provider,strategy,context FROM sessions WHERE id=?', (sid,)).fetchone()
-        return self._format_session(row, self._available_ids(), [])
+            return self._format_session(row, self._available_ids_in_db(db), [])
 
     def list_sessions(self) -> list[dict]:
-        available = self._available_ids()
         with self._db() as db:
+            available = self._available_ids_in_db(db)
             rows = db.execute(
                 'SELECT s.id,s.created,s.updated,s.paper_ids,s.provider,s.strategy,s.context,COUNT(t.id) '
                 'FROM sessions s LEFT JOIN turns t ON t.session_id=s.id '
@@ -153,8 +153,8 @@ class SessionStore:
         return [dict(self._format_session(r[:7], available), turn_count=r[7]) for r in rows]
 
     def get_session(self, session_id: str) -> dict:
-        available = self._available_ids()
         with self._db() as db:
+            available = self._available_ids_in_db(db)
             row = db.execute('SELECT id,created,updated,paper_ids,provider,strategy,context FROM sessions WHERE id=?', (session_id,)).fetchone()
             if not row:
                 raise SessionNotFoundError('Session not found.')
@@ -171,7 +171,7 @@ class SessionStore:
                 raise SessionNotFoundError('Session not found.')
             if db.execute("SELECT 1 FROM turns WHERE session_id=? AND status='processing'", (session_id,)).fetchone():
                 raise InputError('Cannot change session sources or preferences while a turn is processing.')
-            new_papers = json.loads(row[3]) if paper_ids is UNSET else self._validate_papers(paper_ids)
+            new_papers = json.loads(row[3]) if paper_ids is UNSET else self._validate_papers(paper_ids, db)
             new_provider = row[4] if provider is UNSET else provider
             new_strategy = row[5] if strategy is UNSET else strategy
             self._validate_prefs(new_provider, new_strategy)
@@ -188,13 +188,13 @@ class SessionStore:
     def begin_turn(self, session_id: str, message: str, resolved_query: str | None = None) -> dict:
         if not isinstance(message, str) or not message.strip() or len(message) > 1200:
             raise InputError('Ask a question between 1 and 1200 characters.')
-        available = self._available_ids()
         with self.lock, self._db(immediate=True) as db:
             row = db.execute('SELECT paper_ids,provider,strategy FROM sessions WHERE id=?', (session_id,)).fetchone()
             if not row:
                 raise SessionNotFoundError('Session not found.')
             if db.execute("SELECT 1 FROM turns WHERE session_id=? AND status='processing'", (session_id,)).fetchone():
                 raise InputError('Another turn is already processing in this session.')
+            available = self._available_ids_in_db(db)
             scope = self._scope_snapshot(row[0], row[1], row[2], available)
             seq = db.execute('SELECT COALESCE(MAX(seq),0) FROM turns WHERE session_id=?', (session_id,)).fetchone()[0] + 1
             tid, now = uuid.uuid4().hex, _now()
@@ -219,7 +219,9 @@ class SessionStore:
                 raise InputError('Turn not found in this session.')
             if row[0] != 'processing' or row[1] != expected_attempt:
                 raise InputError('Turn is no longer active for completion.')
-            validated_ctx = validate_context(context, set(json.loads(row[3]).get('paper_ids', []))) if context is not None else None
+            available = self._available_ids_in_db(db)
+            effective_allowed = set(json.loads(row[3]).get('paper_ids', [])) & available
+            validated_ctx = validate_context(context, effective_allowed) if context is not None else None
             final_query = row[2] if resolved_query is None else resolved_query
             cur = db.execute(
                 "UPDATE turns SET status='completed', outcome=?, result=?, error=NULL, resolved_query=?, updated=? "
@@ -232,7 +234,7 @@ class SessionStore:
                 db.execute('UPDATE sessions SET context=?, updated=? WHERE id=?', (json.dumps(validated_ctx), now, session_id))
             else:
                 db.execute('UPDATE sessions SET updated=? WHERE id=?', (now, session_id))
-            return self._fetch_turn(db, turn_id, self._available_ids())
+            return self._fetch_turn(db, turn_id, available)
 
     def fail_turn(self, session_id: str, turn_id: str, error: str, *, expected_attempt: int) -> dict:
         if isinstance(expected_attempt, bool) or not isinstance(expected_attempt, int) or expected_attempt < 1:
@@ -248,10 +250,9 @@ class SessionStore:
             if cur.rowcount != 1:
                 raise InputError('Turn is no longer active for failure recording.')
             db.execute('UPDATE sessions SET updated=? WHERE id=?', (now, session_id))
-            return self._fetch_turn(db, turn_id, self._available_ids())
+            return self._fetch_turn(db, turn_id, self._available_ids_in_db(db))
 
     def retry_last_turn(self, session_id: str) -> dict:
-        available = self._available_ids()
         with self.lock, self._db(immediate=True) as db:
             s_row = db.execute('SELECT paper_ids,provider,strategy FROM sessions WHERE id=?', (session_id,)).fetchone()
             if not s_row:
@@ -259,6 +260,7 @@ class SessionStore:
             t_row = db.execute('SELECT id,status,attempt FROM turns WHERE session_id=? ORDER BY seq DESC LIMIT 1', (session_id,)).fetchone()
             if not t_row or t_row[1] != 'failed':
                 raise InputError('Only the latest failed turn can be retried.')
+            available = self._available_ids_in_db(db)
             scope = self._scope_snapshot(s_row[0], s_row[1], s_row[2], available)
             now = _now()
             cur = db.execute(

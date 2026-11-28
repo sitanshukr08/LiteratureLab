@@ -1,11 +1,22 @@
-"""Pure validation, availability projection, and bounded-history helpers for sessions."""
+"""Pure validation, availability projection, failure codes, and bounded-history helpers."""
 import json
-import re
 
 from .common import InputError
 
 MAX_HISTORY_MESSAGES = 8
 MAX_HISTORY_WORDS = 2000
+
+FAILURE_MESSAGES = {
+    'provider_unavailable': 'The generation provider is currently unavailable. Retry later.',
+    'provider_quota': 'Provider free-tier quota reached. Wait and retry.',
+    'provider_auth': 'Provider authentication failed. Check local configuration and restart.',
+    'provider_timeout': 'Provider request timed out. Check internet access and retry.',
+    'provider_refusal': 'The provider declined this request.',
+    'provider_invalid': 'The provider returned an invalid structured response.',
+    'source_unavailable': 'A selected source is no longer available.',
+    'interrupted': 'Interrupted by application restart. Retry this turn.',
+    'internal_error': 'Request could not be completed. Retry this turn.',
+}
 
 
 def project_result(result_json: str | None, available_ids: set[str]) -> dict | None:
@@ -36,13 +47,10 @@ def validate_context(context: dict, allowed_paper_ids: set[str]) -> dict:
     return {'referent_paper_ids': list(dict.fromkeys(referents)), 'pending': pending}
 
 
-def safe_error_message(error: str) -> str:
-    if not isinstance(error, str) or not error.strip():
-        raise InputError('Failure message must be a non-empty string.')
-    cleaned = re.sub(r'[\r\n\t]+', ' ', error).strip()
-    if re.search(r'Traceback \(most recent call last\)|gsk_[A-Za-z0-9_-]+|AQ\.[A-Za-z0-9._-]+', cleaned):
-        raise InputError('Failure message must be user-safe without tracebacks or credentials.')
-    return cleaned[:400]
+def safe_error_message(error_code: str) -> str:
+    if isinstance(error_code, str) and error_code in FAILURE_MESSAGES:
+        return FAILURE_MESSAGES[error_code]
+    return FAILURE_MESSAGES['internal_error']
 
 
 def bounded_history_window(turns: list[dict], max_messages: int = MAX_HISTORY_MESSAGES,

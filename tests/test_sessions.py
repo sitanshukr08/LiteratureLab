@@ -75,6 +75,23 @@ def test_session_isolation_scope_validation_and_context_guards(env):
     assert updated['context']['referent_paper_ids'] == []
     assert len(updated['turns']) == 1
 
+    # Deletion during an active turn blocks retaining the deleted paper as active referent
+    t2 = store.begin_turn(s1['id'], 'Question before deletion')
+    corpus.delete(p2)
+    with pytest.raises(InputError):
+        store.complete_turn(s1['id'], t2['id'], expected_attempt=t2['attempt'], outcome='answer',
+                            context={'referent_paper_ids': [p2], 'pending': None})
+    store.complete_turn(s1['id'], t2['id'], expected_attempt=t2['attempt'], outcome='answer',
+                        context={'referent_paper_ids': [], 'pending': None})
+
+    # Previously retained referent is excluded from active context after later deletion
+    s3 = store.create_session([p1])
+    t3 = store.begin_turn(s3['id'], 'Keep referent')
+    store.complete_turn(s3['id'], t3['id'], expected_attempt=t3['attempt'], outcome='answer',
+                        context={'referent_paper_ids': [p1], 'pending': None})
+    corpus.delete(p1)
+    assert store.get_session(s3['id'])['context']['referent_paper_ids'] == []
+
 
 def test_turn_lifecycle_mandatory_attempt_retry_reset_and_concurrent_exclusivity(env):
     corpus, store, p1, p2 = env
@@ -89,9 +106,10 @@ def test_turn_lifecycle_mandatory_attempt_retry_reset_and_concurrent_exclusivity
     with pytest.raises(InputError):
         store.begin_turn(s['id'], 'Concurrent turn')
 
-    store.fail_turn(s['id'], t1['id'], 'Quota reached', expected_attempt=t1['attempt'])
+    store.fail_turn(s['id'], t1['id'], 'provider_quota', expected_attempt=t1['attempt'])
     loaded = store.get_session(s['id'])
     assert loaded['turns'][0]['status'] == 'failed' and loaded['turns'][0]['result'] is None
+    assert 'quota' in loaded['turns'][0]['error'].lower()
     store.update_session(s['id'], paper_ids=[p2])
 
     # Concurrent retry across two independent SessionStore instances: only one succeeds
@@ -118,6 +136,15 @@ def test_turn_lifecycle_mandatory_attempt_retry_reset_and_concurrent_exclusivity
     store.complete_turn(s['id'], t1['id'], expected_attempt=2, outcome='answer', result={'claims': []})
     with pytest.raises(InputError):
         store.retry_last_turn(s['id'])
+
+    # Unknown or secret-shaped error strings still transition to failed with generic safe message and remain retryable
+    t3 = store.begin_turn(s['id'], 'Secret failure test')
+    failed_t3 = store.fail_turn(s['id'], t3['id'], 'gsk_synthetic_secret_should_not_persist', expected_attempt=t3['attempt'])
+    assert failed_t3['status'] == 'failed' and failed_t3['result'] is None
+    assert 'gsk_synthetic_secret' not in failed_t3['error']
+    retried_t3 = store.retry_last_turn(s['id'])
+    assert retried_t3['id'] == t3['id'] and retried_t3['attempt'] == 2
+    store.complete_turn(s['id'], t3['id'], expected_attempt=2, outcome='answer', result={'claims': []})
 
     t2 = store.begin_turn(s['id'], 'Interrupted question')
     restarted = SessionStore(corpus)
