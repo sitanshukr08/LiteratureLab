@@ -181,7 +181,7 @@ class SessionStore:
                 allowed = set(new_papers)
                 ctx['referent_paper_ids'] = [pid for pid in ctx.get('referent_paper_ids', []) if pid in allowed]
                 pending = ctx.get('pending')
-                if isinstance(pending, dict) and pending.get('reason') == 'paper':
+                if isinstance(pending, dict) and pending.get('reason') in {'paper', 'unavailable'}:
                     candidates = [pid for pid in pending.get('candidate_paper_ids', []) if pid in allowed]
                     ctx['pending'] = dict(pending, candidate_paper_ids=candidates) if candidates else None
             db.execute(

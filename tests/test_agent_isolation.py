@@ -263,3 +263,15 @@ def test_deleted_referent_survives_acknowledgements_and_comparison(env, comparis
     turn = send(client, sid, 'compare their limitations' if comparison else 'what are its limitations?').json()
     assert turn['outcome'] == 'clarify'
     assert len(first.calls) == calls
+
+
+def test_deliberate_selection_change_clears_unavailable_pending(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    assert send(client, sid, 'what are its limitations?').json()['outcome'] == 'clarify'
+    updated = client.patch(f'/api/sessions/{sid}', json={'paper_ids': [b]}).json()
+    assert updated['context']['pending'] is None
+    result = send(client, sid, 'what are its limitations?').json()
+    assert result['result']['trace']['requested_papers'] == [b]
