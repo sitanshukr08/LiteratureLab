@@ -97,12 +97,14 @@ class ContextResolver:
         if outside:
             return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
                            pending=_pending(message, named, 'selection'))
-        unknown = re.search(r'\b(?:in|about|with)\s+([A-Z][\w-]+)\b', message)
-        if unknown and not named and unknown[1].casefold() not in {'this', 'that', 'the', 'a', 'my', 'its'}:
+        unknown = re.search(r'\b(?:in|about|with)\s+([a-z][\w-]+)\b', normal)
+        if unknown and not named and unknown[1] not in {
+                'this', 'that', 'the', 'a', 'my', 'its', 'both', 'these', 'those', 'section', 'english', 'detail', 'simpler', 'simple',
+                'plain', 'short', 'other', 'more', 'different', 'general', 'brief', 'context', 'words', 'terms'}:
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
-        if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:the )?(?:source|evidence|quote)|original (?:source|passage))\b', normal):
-            return _result('inspect', ids=active or retained or scope)
+        if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
+            return _result('inspect', ids=active)
         singular = bool(re.search(r'\b(?:it|its|this paper|that paper)\b', normal))
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):
             choices = retained or scope
@@ -161,12 +163,18 @@ class ContextResolver:
         if decision.action == 'redirect':
             return _result('redirect', reply='I can help with uploaded academic papers. Ask me about a selected paper.')
         if decision.action == 'clarify':
-            return _result('clarify', reply=decision.clarification or 'Which selected paper do you mean?',
-                           pending=_pending(decision.query or message, proposed & scope or scope, 'paper'))
+            choices = proposed & scope or scope
+            reply = ('Which paper do you mean: ' + _title_list(choices, papers) + '?' if len(choices) > 1
+                     else 'Which research point in ' + _title_list(choices, papers) + ' do you mean?')
+            return _result('clarify', reply=reply,
+                           pending=_pending(decision.query or message, choices, 'paper'))
         if not proposed or not proposed <= scope:
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(decision.query or message, scope, 'paper'))
         normal = normalize_question(message)
+        if (len(retained) > 1 and not _mentioned(normal, papers)
+                and re.search(r'\b(?:compar\w*|which did better|difference)\b', normal)):
+            proposed = retained
         if (len(retained) == 1 and not _mentioned(normal, papers)
                 and re.search(r'\b(?:it|its|that|simpler|more simply)\b', normal)
                 and not re.search(r'\bcompar\w*\b', normal)):

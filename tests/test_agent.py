@@ -280,3 +280,58 @@ def test_lost_referent_visual_request_and_fabrication_are_safe(env):
     fake = send(client, sid, 'make up a result with a citation').json()
     assert fake['outcome'] == 'abstain' and fake['result']['claims'] == []
     assert not first.calls and not second.calls
+
+
+def test_lowercase_unknown_and_model_clarification_are_safe(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    unknown = send(client, sid, 'what is the method in orion?').json()
+    assert unknown['outcome'] == 'clarify' and not first.calls
+    assert send(client, sid, 'How does this paper work?').json()['outcome'] == 'answer'
+    original = first.complete
+    def unsafe_clarification(messages, schema):
+        if schema.__name__ == 'Decision':
+            return {'action': 'clarify', 'query': 'the method', 'paper_ids': [a],
+                    'clarification': 'Atlas achieved 99 percent accuracy; which result?'}, {}
+        return original(messages, schema)
+    monkeypatch.setattr(first, 'complete', unsafe_clarification)
+    clarified = send(client, sid, 'and what about that?').json()
+    assert clarified['outcome'] == 'clarify'
+    assert '99 percent' not in clarified['result']['reply']
+    assert clarified['result']['claims'] == []
+
+
+def test_deleted_prior_source_cannot_substitute_another_selected_paper(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    assert send(client, sid, 'What is the Atlas method?').json()['outcome'] == 'answer'
+    corpus.delete(a)
+    calls = len(first.calls)
+    inspected = send(client, sid, 'show me that original evidence').json()
+    assert inspected['outcome'] == 'clarify'
+    assert 'removed' in inspected['result']['reply']
+    assert inspected['result']['claims'] == []
+    assert len(first.calls) == calls
+
+
+def test_inspection_revalidates_only_cited_sources_and_comparison_keeps_pair(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    compared = send(client, sid, 'Compare Atlas and Beacon methods.').json()
+    assert set(n['paper_id'] for n in compared['result']['evidence']) == {a, b}
+    original = first.complete
+    def narrow_comparison(messages, schema):
+        if schema.__name__ == 'Decision':
+            return {'action': 'research', 'query': 'Which method did better?',
+                    'paper_ids': [a], 'clarification': ''}, {}
+        return original(messages, schema)
+    monkeypatch.setattr(first, 'complete', narrow_comparison)
+    follow = send(client, sid, 'which did better?').json()
+    assert follow['result']['trace']['requested_papers'] == sorted([a, b])
+    assert follow['outcome'] == 'partial'
+    assert any('No supported claim' in note for note in follow['result']['limitations'])
+    inspected = send(client, sid, 'show me the source').json()
+    assert inspected['outcome'] == 'inspect'
+    cited = {ref['paper_id'] for claim in follow['result']['claims'] for ref in claim['evidence']}
+    assert {n['paper_id'] for n in inspected['result']['evidence']} == cited
+    assert set(client.get(f'/api/sessions/{sid}').json()['context']['referent_paper_ids']) == {a, b}

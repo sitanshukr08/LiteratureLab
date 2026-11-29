@@ -78,20 +78,26 @@ class ResearchAgent:
         for turn in reversed(prior):
             result = turn['result']
             used = {ref['paper_id'] for claim in result['claims'] for ref in claim['evidence']}
-            if used and used <= set(ids):
-                if not self._valid_evidence(result, used):
-                    return {'outcome': 'abstain', 'result': {
-                        'claims': [], 'reply': 'The original supporting source is unavailable or cannot be revalidated.'}}
-                return {'outcome': 'inspect', 'result': {
-                    'claims': result['claims'], 'evidence': result['evidence'],
-                    'reply': 'These are the original passages supporting the earlier answer.'}}
+            if ids and not used <= set(ids):
+                continue
+            if used - set(session['available_paper_ids']):
+                return {'outcome': 'clarify', 'result': {
+                    'claims': [], 'reply': 'The original supporting source was removed. Restore it before inspection.'}}
+            cited_ids = {ref['id'] for claim in result['claims'] for ref in claim['evidence']}
+            displayed = {'claims': result['claims'],
+                         'evidence': [e for e in result['evidence'] if e['citation_id'] in cited_ids],
+                         'reply': 'These are the original passages supporting the earlier answer.'}
+            if not self._valid_evidence(displayed, used):
+                return {'outcome': 'abstain', 'result': {
+                    'claims': [], 'reply': 'The original supporting passage cannot be revalidated.'}}
+            return {'outcome': 'inspect', 'result': displayed, 'paper_ids': list(used)}
         return {'outcome': 'clarify', 'result': {
             'claims': [], 'reply': 'Which earlier answer would you like to inspect?'}}
 
     def _finish(self, turn, decision, outcome, result, query=None):
         context = {'referent_paper_ids': decision['paper_ids'] if outcome in {'answer', 'partial', 'inspect'} else [],
                    'pending': decision.get('pending')}
-        if outcome not in {'answer', 'partial', 'inspect'}:
+        if outcome not in {'answer', 'partial'}:
             current = self.sessions.get_session(turn['session_id'])['context']
             context['referent_paper_ids'] = current.get('referent_paper_ids', [])
         with self.corpus.lock:
@@ -105,6 +111,8 @@ class ResearchAgent:
         action = decision['action']
         if action == 'inspect':
             inspected = self._inspect(session, decision['paper_ids'])
+            if inspected.get('paper_ids'):
+                decision = dict(decision, paper_ids=inspected['paper_ids'])
             return self._finish(turn, decision, inspected['outcome'], inspected['result'])
         return self._finish(turn, decision, action,
                             {'claims': [], 'reply': decision['reply']})
@@ -126,7 +134,7 @@ class ResearchAgent:
         result = self.engine._assemble_result(decision['query'], retrieval, chosen, draft, accepted,
                                                rejected, usage, attempts, turn['scope']['provider'],
                                                started, papers)
-        if len(ids) > 1 and re.search(r'\b(?:compar\w*|difference|which did better)\b', decision['query'], re.I):
+        if len(ids) > 1 and re.search(r'\b(?:compar\w*|difference|which (?:\w+\s+){0,3}did better|better than|worse than)\b', decision['query'], re.I):
             cited = {ref['paper_id'] for claim in accepted for ref in claim['evidence']}
             missing = set(ids) - cited
             if missing:
