@@ -20,7 +20,7 @@ from .grounding import (  # noqa: F401
 from .providers import Groq, Gemini, ProviderError, ProviderRouter  # noqa: F401
 
 PROMPT_VERSION = 'v11-contextual-task-review'
-GUARD_VERSION = 'v4-scoped-timing-negation'
+GUARD_VERSION = 'v5-prospective-timing-measurement'
 
 
 class StrictModel(BaseModel):
