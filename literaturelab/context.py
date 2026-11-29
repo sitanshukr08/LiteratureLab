@@ -97,10 +97,9 @@ class ContextResolver:
         if outside:
             return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
                            pending=_pending(message, named, 'selection'))
-        unknown = re.search(r'\bin\s+([a-z][\w-]+)\b', normal)
-        if unknown and not named and unknown[1] not in {
-                'this', 'that', 'the', 'a', 'my', 'its', 'both', 'these', 'those', 'section', 'english', 'detail', 'simpler', 'simple',
-                'plain', 'short', 'other', 'more', 'different', 'general', 'brief', 'context', 'words', 'terms'}:
+        unknown = re.search(
+            r'\b(?:paper|study|method|result|accuracy|budget|limitation)s?\s+in\s+([a-z][\w-]+)$', normal)
+        if unknown and not named and unknown[1] not in {'this', 'that', 'the', 'a', 'my', 'its'}:
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
         if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
@@ -140,7 +139,7 @@ class ContextResolver:
         # first turn, need no interpretation call.
         contextual = bool(history and (singular or re.search(
             r'\b(?:and|that|they|their|more simply|simpler|what about|how much|which did)\b', normal)))
-        if ids and not contextual and (named or not history or research_hint):
+        if ids and ((named and research_hint) or (not contextual and (named or not history or research_hint))):
             title = _title_list(ids, papers)
             return _result('research', message if named else f'{message} ({title})', ids)
         if provider is None:
@@ -168,15 +167,16 @@ class ContextResolver:
                      else 'Which research point in ' + _title_list(choices, papers) + ' do you mean?')
             return _result('clarify', reply=reply,
                            pending=_pending(decision.query or message, choices, 'paper'))
+        normal = normalize_question(message)
+        named = _mentioned(normal, papers) & scope
+        if named and decision.action == 'research':
+            if re.search(r'\bcompar\w*\b', normal):
+                proposed |= named
+            else:
+                proposed = named
         if not proposed or not proposed <= scope:
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(decision.query or message, scope, 'paper'))
-        normal = normalize_question(message)
-        named = _mentioned(normal, papers) & scope
-        if named:
-            proposed |= named
-            if len(named) > 1 and re.search(r'\bcompar\w*\b', normal):
-                proposed = named
         if (len(retained) > 1 and not _mentioned(normal, papers)
                 and re.search(r'\b(?:compar\w*|which did better|difference)\b', normal)):
             proposed = retained

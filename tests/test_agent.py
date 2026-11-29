@@ -289,6 +289,8 @@ def test_lowercase_unknown_and_model_clarification_are_safe(env, monkeypatch):
     assert unknown['outcome'] == 'clarify' and not first.calls
     about = send(client, sid, 'What does the paper say about limitations?').json()
     assert about['outcome'] == 'answer'
+    assert send(client, sid, 'What happens in experiments?').json()['outcome'] == 'answer'
+    assert send(client, sid, 'What changed in training?').json()['outcome'] == 'answer'
     assert send(client, sid, 'How does this paper work?').json()['outcome'] == 'answer'
     original = first.complete
     def unsafe_clarification(messages, schema):
@@ -344,15 +346,16 @@ def test_explicit_named_comparison_cannot_be_narrowed_by_model(env, monkeypatch)
     sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
     assert send(client, sid, 'hello').json()['outcome'] == 'social'
     original = first.complete
-    def omit_beacon(messages, schema):
+    def suppress_research(messages, schema):
         if schema.__name__ == 'Decision':
-            return {'action': 'research', 'query': 'Describe the method',
-                    'paper_ids': [a], 'clarification': ''}, {}
+            return {'action': 'social', 'query': '', 'paper_ids': [],
+                    'clarification': ''}, {}
         return original(messages, schema)
-    monkeypatch.setattr(first, 'complete', omit_beacon)
+    monkeypatch.setattr(first, 'complete', suppress_research)
     result = send(client, sid, 'Compare Atlas and Beacon methods').json()
     assert result['result']['trace']['requested_papers'] == sorted([a, b])
     assert result['outcome'] == 'partial'
+    assert not any(name == 'Decision' for name, _ in first.calls)
 
 
 def test_inspection_distinguishes_deselection_from_deletion(env):
@@ -366,3 +369,18 @@ def test_inspection_distinguishes_deselection_from_deletion(env):
     assert 'Select it again' in response['result']['reply']
     assert 'removed' not in response['result']['reply']
     assert len(first.calls) == calls
+
+
+def test_explicit_single_paper_stays_single_after_model_interpretation(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    assert send(client, sid, 'What is the Beacon method?').json()['outcome'] == 'answer'
+    original = first.complete
+    def wrong_selected_paper(messages, schema):
+        if schema.__name__ == 'Decision':
+            return {'action': 'research', 'query': 'Explain Atlas',
+                    'paper_ids': [b], 'clarification': ''}, {}
+        return original(messages, schema)
+    monkeypatch.setattr(first, 'complete', wrong_selected_paper)
+    answer = send(client, sid, 'and what about Atlas?').json()
+    assert answer['result']['trace']['requested_papers'] == [a]
