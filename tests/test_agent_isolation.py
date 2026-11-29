@@ -329,3 +329,14 @@ def test_unavailable_reference_blocks_unscoped_inspection(env, monkeypatch):
     turn = send(client, sid, 'show the original source').json()
     assert turn['outcome'] == 'clarify'
     assert not inspected and len(first.calls) == calls
+
+
+def test_unknown_source_cannot_erase_unavailable_intended_reference(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    calls = len(first.calls)
+    assert send(client, sid, 'Explain Orion paper').json()['outcome'] == 'clarify'
+    assert send(client, sid, 'What about the limitations?').json()['outcome'] == 'clarify'
+    assert len(first.calls) == calls
