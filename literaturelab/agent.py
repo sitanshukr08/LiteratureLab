@@ -102,8 +102,13 @@ class ResearchAgent:
         context = {'referent_paper_ids': decision['paper_ids'] if decision['action'] == 'research' or outcome in {'answer', 'partial', 'inspect'} else [],
                    'pending': decision.get('pending')}
         if (decision['action'] != 'research' and outcome not in {'answer', 'partial', 'inspect'}) or (outcome == 'inspect' and decision.get('preserve_referents')):
-            current = self.sessions.get_session(turn['session_id'])['context']
+            session = self.sessions.get_session(turn['session_id'])
+            current = session['context']
             context['referent_paper_ids'] = current.get('referent_paper_ids', [])
+            lost = session.get('unavailable_referent_paper_ids', [])
+            if not context['pending']:
+                context['pending'] = ({'query': '', 'candidate_paper_ids': lost, 'reason': 'unavailable'}
+                                      if lost else current.get('pending'))
         with self.corpus.lock:
             if outcome in {'answer', 'partial', 'inspect'} and result.get('claims'):
                 if not self._valid_evidence(result, decision['paper_ids']):
