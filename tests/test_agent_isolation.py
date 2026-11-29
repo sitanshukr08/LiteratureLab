@@ -107,3 +107,15 @@ def test_query_carry_retargets_compatible_previous_paper(env):
     assert follow['result']['trace']['requested_papers'] == [a]
     assert 'Atlas' in follow['resolved_query']
     assert 'Beacon' not in follow['resolved_query']
+
+
+def test_query_carry_does_not_rewrite_a_comparison_into_one_paper(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    assert send(client, sid, 'Compare Atlas and Beacon methods').json()['outcome'] in {'answer', 'partial'}
+    calls_before = len(first.calls)
+    follow = send(client, sid, 'what about Atlas?').json()
+    assert follow['outcome'] == 'clarify'
+    assert follow['resolved_query'] is None
+    assert 'Atlas' in follow['result']['reply']
+    assert len(first.calls) == calls_before

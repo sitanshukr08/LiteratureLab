@@ -93,6 +93,8 @@ def _carry_query(session, retained, active, papers):
     if not cited or not cited <= set(session['available_paper_ids']):
         return None
     query = prior['resolved_query'] or prior['message']
+    if len(cited) != 1 or len(_mentioned(normalize_question(query), papers)) > 1:
+        return None
     title = _title_list(active, papers)
     for paper in papers:
         if paper['id'] in cited:
