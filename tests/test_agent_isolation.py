@@ -160,3 +160,16 @@ def test_shared_alias_with_unselected_paper_keeps_selected_source(env):
     turn = send(client, sid, 'What is the Atlas method?').json()
     assert turn['outcome'] in {'answer', 'partial', 'abstain'}
     assert turn['result']['trace']['requested_papers'] == [a]
+
+
+def test_shared_unselected_alias_does_not_poison_pending_selection(env):
+    corpus, app, client, first, second, a, b = env
+    c = corpus.ingest(pdf_bytes('Cedar Paper'), 'cedar.pdf', aliases=['Atlas'])['id']
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    pending = send(client, sid, 'Compare Atlas and Beacon methods').json()
+    assert pending['outcome'] == 'clarify'
+    assert set(client.get(f'/api/sessions/{sid}').json()['context']['pending']['candidate_paper_ids']) == {a, b}
+    client.patch(f'/api/sessions/{sid}', json={'paper_ids': [a, b]})
+    resumed = send(client, sid, 'okay now compare methods').json()
+    assert set(resumed['result']['trace']['requested_papers']) == {a, b}
+    assert c not in resumed['scope']['paper_ids']

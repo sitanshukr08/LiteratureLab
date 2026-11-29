@@ -162,7 +162,7 @@ class ContextResolver:
         research_hint = bool(re.search(r'\b(?:paper|study|method|result|limit|evidence|source|explain|compare|score|accuracy|retriev|claim)\w*\b', normal))
         if outside:
             return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
-                           pending=_pending(message, named, 'selection'))
+                           pending=_pending(message, active | outside, 'selection'))
         if not named and _unknown_source_reference(message, normal):
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
