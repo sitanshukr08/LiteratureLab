@@ -185,17 +185,17 @@ class ContextResolver:
         if not named and _unknown_source_reference(message, normal):
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
-        if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
-            return _result('inspect', ids=active)
         lost = set(session.get('unavailable_referent_paper_ids', []))
         previous = session['context'].get('pending')
         if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
             lost |= set(previous.get('candidate_paper_ids', [])) - scope
         singular = bool(re.search(r'\b(?:it|its|(?:this|that) paper)\b', normal))
         contextual_reference = singular or bool(re.search(r'\b(?:that|they|their|again)\b', normal))
-        if not active and lost and contextual_reference:
-            return _result('clarify', reply='The earlier source is unavailable. Restore it or name another selected paper.',
+        if not active and lost:
+            return _result('clarify', reply='The earlier source was removed or is unavailable. Restore it or name another selected paper.',
                            pending=_pending(message, lost, 'unavailable'))
+        if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
+            return _result('inspect', ids=active)
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):
             choices = retained or scope
             return _result('clarify', reply='Which paper do you mean: ' + _title_list(choices, papers) + '?',

@@ -279,8 +279,9 @@ def test_deliberate_selection_change_clears_unavailable_pending(env):
     assert result['result']['trace']['requested_papers'] == [b]
 
 
-@pytest.mark.parametrize('question', ['what are the limitations of this paper?', 'explain this paper'])
-def test_deleted_deictic_reference_never_substitutes_selected_paper(env, question):
+@pytest.mark.parametrize('question', ['what are the limitations of this paper?', 'explain this paper',
+                                      'Explain more simply', 'What about the limitations?'])
+def test_deleted_source_requires_new_valid_target(env, question):
     corpus, app, client, first, second, a, b = env
     sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
     send(client, sid, 'Explain Atlas method')
@@ -308,3 +309,23 @@ def test_restored_marker_acknowledgement_is_not_research(env):
     assert follow['result']['trace']['requested_papers'] == [a]
     assert follow['resolved_query'].strip()
     assert {r['paper_id'] for c in follow['result']['claims'] for r in c['evidence']} == {a}
+
+
+def test_unavailable_reference_blocks_unscoped_inspection(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Beacon method')
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    # An explicit unavailable marker must gate inspection before an older answer is chosen.
+    assert send(client, sid, 'what are its limitations?').json()['outcome'] == 'clarify'
+    calls = len(first.calls)
+    inspected = []
+    original_inspect = app.state.agent._inspect
+    def observe_inspection(*args):
+        inspected.append(args)
+        return original_inspect(*args)
+    monkeypatch.setattr(app.state.agent, '_inspect', observe_inspection)
+    turn = send(client, sid, 'show the original source').json()
+    assert turn['outcome'] == 'clarify'
+    assert not inspected and len(first.calls) == calls
