@@ -31,6 +31,17 @@ def _mentioned(message, papers):
     return found
 
 
+def _outside_mentions(message, papers, scope):
+    names = {}
+    for paper in papers:
+        for name in _names(paper):
+            normal = normalize_question(name)
+            if len(normal) >= 3:
+                names.setdefault(normal, set()).add(paper['id'])
+    return set().union(*(ids for name, ids in names.items() if not ids & scope and
+                         re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', message)), set())
+
+
 def _ambiguous_names(message, papers, scope):
     names = {}
     for paper in papers:
@@ -127,7 +138,7 @@ class ContextResolver:
         all_ids = {p['id'] for p in papers}
         named = _mentioned(normal, papers)
         active = named & scope
-        outside = named - scope
+        outside = _outside_mentions(normal, papers, scope)
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
         previous = session['context'].get('pending')
         if isinstance(previous, dict):

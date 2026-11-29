@@ -151,3 +151,12 @@ def test_shared_selected_alias_requires_clarification_before_retrieval(env):
     assert 'Atlas Paper' in turn['result']['reply']
     assert 'Cedar Paper' in turn['result']['reply']
     assert not first.calls and not second.calls
+
+
+def test_shared_alias_with_unselected_paper_keeps_selected_source(env):
+    corpus, app, client, first, second, a, b = env
+    corpus.ingest(pdf_bytes('Cedar Paper'), 'cedar.pdf', aliases=['Atlas'])
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    turn = send(client, sid, 'What is the Atlas method?').json()
+    assert turn['outcome'] in {'answer', 'partial', 'abstain'}
+    assert turn['result']['trace']['requested_papers'] == [a]
