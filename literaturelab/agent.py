@@ -5,9 +5,11 @@ import time
 from pydantic import ValidationError
 
 from .common import InputError
-from .context import ContextResolver
+from .context import ContextResolver, _mentioned
 from .grounding import validate_claims
 from .providers import ProviderError, ProviderRouter
+from .retrieval import normalize_question
+from .session_helpers import bounded_history_window
 
 
 class TurnFailure(Exception):
@@ -99,7 +101,7 @@ class ResearchAgent:
     def _finish(self, turn, decision, outcome, result, query=None):
         context = {'referent_paper_ids': decision['paper_ids'] if outcome in {'answer', 'partial', 'inspect'} else [],
                    'pending': decision.get('pending')}
-        if outcome not in {'answer', 'partial'}:
+        if outcome not in {'answer', 'partial', 'inspect'} or (outcome == 'inspect' and decision.get('preserve_referents')):
             current = self.sessions.get_session(turn['session_id'])['context']
             context['referent_paper_ids'] = current.get('referent_paper_ids', [])
         with self.corpus.lock:
@@ -112,9 +114,10 @@ class ResearchAgent:
     def _nonresearch(self, turn, session, decision):
         action = decision['action']
         if action == 'inspect':
+            preserve = not decision['paper_ids']
             inspected = self._inspect(session, decision['paper_ids'])
             if inspected.get('paper_ids'):
-                decision = dict(decision, paper_ids=inspected['paper_ids'])
+                decision = dict(decision, paper_ids=inspected['paper_ids'], preserve_referents=preserve)
             return self._finish(turn, decision, inspected['outcome'], inspected['result'])
         return self._finish(turn, decision, action,
                             {'claims': [], 'reply': decision['reply']})
@@ -146,13 +149,34 @@ class ResearchAgent:
         outcome = 'partial' if accepted and result['insufficient_evidence'] else 'answer' if accepted else 'abstain'
         return self._finish(turn, decision, outcome, result, decision['query'])
 
+    def _relevant_history(self, session, message, papers):
+        scope = set(session['available_paper_ids'])
+        named = _mentioned(normalize_question(message), papers) & scope
+        retained = set(session['context'].get('referent_paper_ids', [])) & scope
+        comparative = re.search(r'\b(?:compar\w*|difference|which did better)\b', message, re.I)
+        target = scope if comparative else named or retained or scope
+        relevant = []
+        for prior in session['turns']:
+            if prior['status'] != 'completed':
+                continue
+            if prior['outcome'] in {'answer', 'partial', 'inspect'}:
+                claims = (prior.get('result') or {}).get('claims', [])
+                cited = {ref.get('paper_id') for claim in claims for ref in claim.get('evidence', [])}
+                historical_scope = set(prior['scope'].get('paper_ids', []))
+                if not cited or not cited <= historical_scope or not cited <= target:
+                    continue
+            elif prior['outcome'] not in {'social', 'redirect'}:
+                continue
+            relevant.append(prior)
+        return bounded_history_window(relevant)
+
     def _process(self, turn):
         started, attempts = time.perf_counter(), []
         try:
             with self.engine.lock:
                 session = self.sessions.get_session(turn['session_id'])
-                history = self.sessions.bounded_history(turn['session_id'])
                 papers = self.corpus.papers()
+                history = self._relevant_history(session, turn['message'], papers)
                 direct = self.resolver.resolve(turn['message'], session, papers, history)
                 if direct and direct['action'] not in {'research'}:
                     return self._nonresearch(turn, session, direct)

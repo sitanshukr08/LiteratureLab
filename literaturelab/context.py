@@ -68,6 +68,34 @@ def _local_route(normal, message, session, scope):
     return None
 
 
+def _unknown_source_reference(message, normal):
+    source_form = re.search(
+        r'\b(?:paper|study|method|result|accuracy|budget|limitation)s?\s+in\s+'
+        r'([a-z][\w-]+(?:\s+[a-z][\w-]+){0,2})(?:\s+paper)?$', normal)
+    titled_paper = re.search(
+        r'\b(?:explain|describe|summari[sz]e)\s+(?:the\s+)?'
+        r'([a-z][\w-]+(?:\s+[a-z][\w-]+){0,2})\s+paper\b', normal)
+    named_about = re.search(
+        r'\b(?:tell me about|what about)\s+([A-Z][\w-]+(?:\s+[A-Z][\w-]+){0,2})[?.! ]*$', message)
+    value = (source_form or titled_paper or named_about)
+    return bool(value and not set(value[1].casefold().split()) & {
+        'this', 'that', 'the', 'my', 'its', 'selected', 'current', 'uploaded', 'method', 'in'})
+
+
+def _carry_query(session, retained, active, papers):
+    previous = [t for t in session.get('turns', [])[-5:-1]
+                if t['status'] == 'completed' and t['outcome'] in {'answer', 'partial'}]
+    if not previous:
+        return None
+    query = previous[-1]['resolved_query'] or previous[-1]['message']
+    title = _title_list(active, papers)
+    for paper in papers:
+        if paper['id'] in retained:
+            for name in sorted(_names(paper), key=len, reverse=True):
+                query = re.sub(re.escape(name), title, query, flags=re.I)
+    return query
+
+
 class ContextResolver:
     def resolve(self, message, session, papers, history, provider=None):
         """Return a small decision; model output never grants source access."""
@@ -97,9 +125,7 @@ class ContextResolver:
         if outside:
             return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
                            pending=_pending(message, named, 'selection'))
-        unknown = re.search(
-            r'\b(?:paper|study|method|result|accuracy|budget|limitation)s?\s+in\s+([a-z][\w-]+)$', normal)
-        if unknown and not named and unknown[1] not in {'this', 'that', 'the', 'a', 'my', 'its'}:
+        if not named and _unknown_source_reference(message, normal):
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
         if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
@@ -114,17 +140,12 @@ class ContextResolver:
                 r'\bcompar\w*\b', normal):
             return _result('clarify', reply='Which selected paper or earlier result do you mean?',
                            pending=_pending(message, scope, 'paper'))
-        if active and re.search(r'\b(?:sorry|i meant|rather|instead)\b', normal):
-            previous_turns = [t for t in session.get('turns', [])[-5:-1]
-                              if t['status'] == 'completed' and t['outcome'] in {'answer', 'partial'}]
-            if previous_turns:
-                old_query = previous_turns[-1]['resolved_query'] or previous_turns[-1]['message']
-                new_title = _title_list(active, papers)
-                for paper in papers:
-                    if paper['id'] in retained:
-                        for name in sorted(_names(paper), key=len, reverse=True):
-                            old_query = re.sub(re.escape(name), new_title, old_query, flags=re.I)
-                return _result('research', old_query, active)
+        if active and (re.search(r'\b(?:sorry|i meant|rather|instead)\b', normal)
+                       or (normal.startswith('what about ') or normal.startswith('and what about '))
+                       and _short_paper_reply(normal.split('what about ', 1)[-1], active, papers)):
+            query = _carry_query(session, retained, active, papers)
+            if query:
+                return _result('research', query, active)
         if active:
             ids = active
         elif re.search(r'\b(?:compare|comparison|difference|which (?:paper|study))\b', normal):
@@ -157,6 +178,11 @@ class ContextResolver:
                                     {'role': 'user', 'content': json.dumps(prompt)}], Decision)
         decision = Decision.model_validate(raw)
         proposed = set(decision.paper_ids)
+        normal = normalize_question(message)
+        named = _mentioned(normal, papers) & scope
+        if named and decision.action in {'social', 'redirect'}:
+            return _result('clarify', reply='What would you like to ask about ' + _title_list(named, papers) + '?',
+                           pending=_pending(message, named, 'paper'))
         if decision.action == 'social':
             return _result('social', reply='Hello. Ask me about your selected research papers.')
         if decision.action == 'redirect':
@@ -167,8 +193,6 @@ class ContextResolver:
                      else 'Which research point in ' + _title_list(choices, papers) + ' do you mean?')
             return _result('clarify', reply=reply,
                            pending=_pending(decision.query or message, choices, 'paper'))
-        normal = normalize_question(message)
-        named = _mentioned(normal, papers) & scope
         if named and decision.action == 'research':
             if re.search(r'\bcompar\w*\b', normal):
                 proposed |= named

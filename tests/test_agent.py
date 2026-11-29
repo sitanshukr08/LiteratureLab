@@ -384,3 +384,17 @@ def test_explicit_single_paper_stays_single_after_model_interpretation(env, monk
     monkeypatch.setattr(first, 'complete', wrong_selected_paper)
     answer = send(client, sid, 'and what about Atlas?').json()
     assert answer['result']['trace']['requested_papers'] == [a]
+
+
+def test_explicit_named_inspection_updates_active_referent(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    assert send(client, sid, 'What is the Atlas method?').json()['outcome'] == 'answer'
+    assert send(client, sid, 'What is the Beacon method?').json()['outcome'] == 'answer'
+    inspected = send(client, sid, 'show me the source for Atlas').json()
+    assert inspected['outcome'] == 'inspect'
+    assert {ref['paper_id'] for claim in inspected['result']['claims']
+            for ref in claim['evidence']} == {a}
+    assert client.get(f'/api/sessions/{sid}').json()['context']['referent_paper_ids'] == [a]
+    follow = send(client, sid, 'what are its limitations?').json()
+    assert follow['result']['trace']['requested_papers'] == [a]
