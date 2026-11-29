@@ -70,14 +70,18 @@ def _local_route(normal, message, session, scope):
 
 def _unknown_source_reference(message, normal):
     source_form = re.search(
-        r'\b(?:paper|study|method|result|accuracy|budget|limitation)s?\s+in\s+'
-        r'([a-z][\w-]+(?:\s+[a-z][\w-]+){0,2})(?:\s+paper)?$', normal)
+        r'\b(?:paper|study|method|result|accuracy|budget|limitation)s?\s+in\s+(?:the\s+)?'
+        r'([a-z][\w-]+(?:\s+[a-z][\w-]+){0,2})\s+paper$', normal)
+    proper_name = re.search(
+        r'\b(?i:paper|study|method|result|accuracy|budget|limitation)s?\s+(?i:in)\s+'
+        r'(?:the\s+)?([A-Z][\w-]+(?:\s+[A-Z][\w-]+){0,2})[?.! ]*$', message)
+    short_method_source = re.search(r'\bthe method in ([a-z][\w-]*[^s])$', normal)
     titled_paper = re.search(
         r'\b(?:explain|describe|summari[sz]e)\s+(?:the\s+)?'
         r'([a-z][\w-]+(?:\s+[a-z][\w-]+){0,2})\s+paper\b', normal)
     named_about = re.search(
         r'\b(?:tell me about|what about)\s+([A-Z][\w-]+(?:\s+[A-Z][\w-]+){0,2})[?.! ]*$', message)
-    value = (source_form or titled_paper or named_about)
+    value = (source_form or proper_name or short_method_source or titled_paper or named_about)
     return bool(value and not set(value[1].casefold().split()) & {
         'this', 'that', 'the', 'my', 'its', 'selected', 'current', 'uploaded', 'method', 'in'})
 

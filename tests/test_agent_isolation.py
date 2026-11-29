@@ -119,3 +119,15 @@ def test_query_carry_does_not_rewrite_a_comparison_into_one_paper(env):
     assert follow['resolved_query'] is None
     assert 'Atlas' in follow['result']['reply']
     assert len(first.calls) == calls_before
+
+
+def test_topical_in_phrases_are_not_unknown_paper_references(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    for question in ('What accuracy in experiments?',
+                     'What is the accuracy in different datasets?'):
+        turn = send(client, sid, question).json()
+        assert turn['outcome'] in {'answer', 'partial', 'abstain'}
+        assert turn['result']['trace']['requested_papers'] == [a]
+    unknown = send(client, sid, 'What is the method in Orion Paper?').json()
+    assert unknown['outcome'] == 'clarify'
