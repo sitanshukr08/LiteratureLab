@@ -1,6 +1,8 @@
 """Paper-specific context filtering and restart checks for Stage 3A."""
 import json
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from literaturelab.api import create_app
@@ -227,3 +229,23 @@ def test_pending_selection_keeps_deleted_required_participant(env):
     corpus.delete(b)
     assert send(client, sid, 'okay now compare methods').json()['outcome'] == 'clarify'
     assert set(client.get(f'/api/sessions/{sid}').json()['context']['pending']['candidate_paper_ids']) == {a, b}
+
+
+@pytest.mark.parametrize('reply', ['Beacon', 'okay now explain Cedar', 'okay'])
+def test_pending_lead_cases_independently(env, reply):
+    corpus, app, client, first, second, a, b = env
+    c = corpus.ingest(pdf_bytes('Cedar Paper'), 'cedar.pdf', aliases=['Cedar'])['id']
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    send(client, sid, 'Compare Atlas and Beacon methods')
+    client.patch(f'/api/sessions/{sid}', json={'paper_ids': [a, b, c]})
+    if reply == 'okay':
+        send(client, sid, 'Compare Atlas and Beacon methods')
+        send(client, sid, 'what is its limitation?')
+    turn = send(client, sid, reply).json()
+    if reply == 'Beacon':
+        assert turn['outcome'] == 'clarify'
+    elif reply == 'okay':
+        assert turn['outcome'] == 'social'
+        assert client.get(f'/api/sessions/{sid}').json()['context']['pending']['reason'] == 'paper'
+    else:
+        assert turn['result']['trace']['requested_papers'] == [c]
