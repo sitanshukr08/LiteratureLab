@@ -164,7 +164,8 @@ class ContextResolver:
         local = _local_route(normal, message, session, scope)
         if local:
             if local['action'] == 'social':
-                local['pending'] = session['context'].get('pending')
+                lost = session.get('unavailable_referent_paper_ids', [])
+                local['pending'] = (_pending('', lost, 'unavailable') if lost else session['context'].get('pending'))
             return local
         ambiguous = _ambiguous_names(normal, papers, scope)
         if ambiguous:
@@ -179,11 +180,13 @@ class ContextResolver:
                            pending=_pending(message, scope, 'paper'))
         if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
             return _result('inspect', ids=active)
-        recent = [t for t in session.get('turns', [])[-5:-1] if t.get('resolved_query')]
-        if not active and not retained and recent and re.search(r'\b(?:it|its|that|they|their|again)\b', normal):
-            target = (recent[-1].get('result') or {}).get('trace', {}).get('requested_papers', [])
-            if set(target) & set(session['unavailable_paper_ids']):
-                return _result('clarify', reply='The earlier source is unavailable. Restore it or name another selected paper.')
+        lost = set(session.get('unavailable_referent_paper_ids', []))
+        previous = session['context'].get('pending')
+        if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
+            lost |= set(previous.get('candidate_paper_ids', [])) - scope
+        if not active and lost and re.search(r'\b(?:it|its|that|they|their|again)\b', normal):
+            return _result('clarify', reply='The earlier source is unavailable. Restore it or name another selected paper.',
+                           pending=_pending(message, lost, 'unavailable'))
         singular = bool(re.search(r'\b(?:it|its|this paper|that paper)\b', normal))
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):
             choices = retained or scope

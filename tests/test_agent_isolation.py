@@ -249,3 +249,17 @@ def test_pending_lead_cases_independently(env, reply):
         assert client.get(f'/api/sessions/{sid}').json()['context']['pending']['reason'] == 'paper'
     else:
         assert turn['result']['trace']['requested_papers'] == [c]
+
+
+@pytest.mark.parametrize('comparison,acknowledgements', [(False, 4), (True, 0)])
+def test_deleted_referent_survives_acknowledgements_and_comparison(env, comparison, acknowledgements):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Compare Atlas and Beacon methods' if comparison else 'Explain Atlas method')
+    corpus.delete(a)
+    for _ in range(acknowledgements):
+        send(client, sid, 'okay')
+    calls = len(first.calls)
+    turn = send(client, sid, 'compare their limitations' if comparison else 'what are its limitations?').json()
+    assert turn['outcome'] == 'clarify'
+    assert len(first.calls) == calls
