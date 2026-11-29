@@ -166,8 +166,7 @@ class ContextResolver:
         previous = session['context'].get('pending')
         if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
             retained |= set(previous.get('candidate_paper_ids', [])) & scope
-        pending = _continue_pending(normal, message, session, papers, scope, active)
-        if pending:
+        if pending := _continue_pending(normal, message, session, papers, scope, active):
             return pending
         local = _local_route(normal, message, session, scope)
         if local and local['action'] != 'clarify':
@@ -176,7 +175,6 @@ class ContextResolver:
                 local['pending'] = (_pending('', lost, 'unavailable') if lost else session['context'].get('pending'))
             return local
         lost = set(session.get('unavailable_referent_paper_ids', []))
-        previous = session['context'].get('pending')
         if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
             lost |= set(previous.get('candidate_paper_ids', [])) - scope
         singular = bool(re.search(r'\b(?:it|its|(?:this|that) paper)\b', normal))
@@ -190,14 +188,16 @@ class ContextResolver:
         if ambiguous:
             return _result('clarify', reply='Which selected paper do you mean: ' + _title_list(ambiguous, papers) + '?',
                            pending=_pending(message, ambiguous, 'paper'))
-        research_hint = bool(re.search(r'\b(?:paper|study|method|result|limit|evidence|source|explain|compare|score|accuracy|retriev|claim)\w*\b', normal))
+        research_hint = bool(re.search(r'\b(?:paper|study|method|result|limit|evidence|source|explain|introduc|compare|score|accuracy|retriev|claim)\w*\b', normal))
         if outside:
             return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
                            pending=_pending(message, active | outside, 'selection'))
         if not named and _unknown_source_reference(message, normal):
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
-        if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
+        if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote|citation)|'
+                     r'(?:inspect|view|see)\b.{0,60}\b(?:previous|earlier|last|original|supporting)\b.{0,30}\b(?:answer|result|claim|passage|evidence|source)|'
+                     r'original (?:source|passage|evidence))\b', normal):
             return _result('inspect', ids=active)
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):
             choices = retained or scope
@@ -234,9 +234,9 @@ class ContextResolver:
             return _result('research', message if named else f'{message} ({title})', ids)
         if provider is None:
             return None
-        return self._model_resolve(message, session, papers, history, provider, scope, retained)
+        return self._model_resolve(message, session, papers, history, provider, scope, retained, research_hint)
 
-    def _model_resolve(self, message, session, papers, history, provider, scope, retained):
+    def _model_resolve(self, message, session, papers, history, provider, scope, retained, research_hint):
         prompt = {'message': message, 'history': history,
                   'selected_papers': [{'id': p['id'], 'title': p['title']} for p in papers if p['id'] in scope],
                   'retained_paper_ids': sorted(retained)}
@@ -293,6 +293,6 @@ class ContextResolver:
                 t['status'] == 'completed' and (t.get('result') or {}).get('claims') and
                 {r['paper_id'] for c in t['result']['claims'] for r in c['evidence']} <= proposed
                 for t in session.get('turns', [])[-5:-1]):
-            return _result('research', message, proposed) if len(proposed) == 1 else _result(
+            return _result('research', message, proposed) if research_hint and len(proposed) == 1 else _result(
                 'clarify', reply='Which selected paper or earlier answer do you mean?')
         return _result(decision.action, decision.query or message, proposed, task=message)

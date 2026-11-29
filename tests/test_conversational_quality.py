@@ -229,3 +229,15 @@ def test_invalid_source_decision_cannot_erase_original_pending_task(env, monkeyp
     assert payload['task']['original_message'] == 'Atlas'
     assert payload['task']['request'] == task
     assert payload['task']['resolved_question'] == 'retrieval design evidence'
+
+
+@pytest.mark.parametrize('message', ['Can I inspect your previous answer?',
+                                     'Could I view the last result?', 'Can I inspect your previous claim?'])
+def test_genuine_inspection_without_target_never_generates_new_research(env, monkeypatch, message):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    send(client, sid, 'hey')
+    capture_provider(monkeypatch, first, action='inspect')
+    result = send(client, sid, message).json()
+    assert result['outcome'] == 'clarify'
+    assert not any(name in {'Draft', 'Review'} for name, _ in first.calls)
