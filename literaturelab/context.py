@@ -31,6 +31,18 @@ def _mentioned(message, papers):
     return found
 
 
+def _ambiguous_names(message, papers, scope):
+    names = {}
+    for paper in papers:
+        if paper['id'] in scope:
+            for name in _names(paper):
+                normal = normalize_question(name)
+                if len(normal) >= 3:
+                    names.setdefault(normal, set()).add(paper['id'])
+    return set().union(*(ids for name, ids in names.items() if len(ids) > 1 and
+                         re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', message)), set())
+
+
 def _title_list(ids, papers):
     titles = [p['title'] for p in papers if p['id'] in ids]
     return ', '.join(titles[:5])
@@ -132,6 +144,10 @@ class ContextResolver:
         local = _local_route(normal, message, session, scope)
         if local:
             return local
+        ambiguous = _ambiguous_names(normal, papers, scope)
+        if ambiguous:
+            return _result('clarify', reply='Which selected paper do you mean: ' + _title_list(ambiguous, papers) + '?',
+                           pending=_pending(message, ambiguous, 'paper'))
         research_hint = bool(re.search(r'\b(?:paper|study|method|result|limit|evidence|source|explain|compare|score|accuracy|retriev|claim)\w*\b', normal))
         if outside:
             return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
@@ -192,15 +208,15 @@ class ContextResolver:
                                     {'role': 'user', 'content': json.dumps(prompt)}], Decision)
         decision = Decision.model_validate(raw)
         proposed = set(decision.paper_ids)
-        if decision.source_name:
+        normal = normalize_question(message)
+        named = _mentioned(normal, papers) & scope
+        if decision.source_name and not named:
             source = normalize_question(decision.source_name)
             matched = {p['id'] for p in papers if source in {normalize_question(n) for n in _names(p)}}
-            if not matched or not matched <= scope:
+            if len(matched) != 1 or not matched <= scope:
                 return _result('clarify', reply='That source is not selected or cannot be identified. Which selected paper do you mean?',
                                pending=_pending(message, scope, 'paper'))
             proposed = matched
-        normal = normalize_question(message)
-        named = _mentioned(normal, papers) & scope
         if named and decision.action in {'social', 'redirect'}:
             return _result('clarify', reply='What would you like to ask about ' + _title_list(named, papers) + '?',
                            pending=_pending(message, named, 'paper'))

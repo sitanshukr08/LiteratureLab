@@ -140,3 +140,14 @@ def test_dataset_name_is_not_treated_as_an_unselected_paper(env):
         turn = send(client, sid, question).json()
         assert turn['outcome'] in {'answer', 'partial', 'abstain'}
         assert turn['result']['trace']['requested_papers'] == [a]
+
+
+def test_shared_selected_alias_requires_clarification_before_retrieval(env):
+    corpus, app, client, first, second, a, b = env
+    c = corpus.ingest(pdf_bytes('Cedar Paper'), 'cedar.pdf', aliases=['Atlas'])['id']
+    sid = client.post('/api/sessions', json={'paper_ids': [a, c]}).json()['id']
+    turn = send(client, sid, 'What is the Atlas method?').json()
+    assert turn['outcome'] == 'clarify'
+    assert 'Atlas Paper' in turn['result']['reply']
+    assert 'Cedar Paper' in turn['result']['reply']
+    assert not first.calls and not second.calls
