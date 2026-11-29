@@ -98,6 +98,16 @@ class Synthesis:
                                  'status': error.status, 'provider_http_status': getattr(chosen, 'last_http_status', None)})
                 if not error.fallback_allowed or chosen is candidates[-1]:
                     raise
+        result = self._assemble_result(question, retrieval, chosen, draft, accepted, rejected, usage,
+                                       attempts, preference, started, papers)
+        serialized = json.dumps(result)
+        with self.corpus.db() as db:
+            db.execute('INSERT OR REPLACE INTO cache VALUES (?,?)', (key, serialized))
+            db.execute('INSERT INTO history VALUES (?,?,?)', (result['id'], result['created'], serialized))
+        return result
+
+    def _assemble_result(self, question, retrieval, chosen, draft, accepted, rejected, usage,
+                         attempts, preference, started, papers):
         missing_ids = retrieval['trace'].get('missing_papers', [])
         missing_titles = [p['title'] for p in papers if p['id'] in missing_ids]
         partial = bool(draft['insufficient_evidence'] or not accepted or rejected or missing_ids)
@@ -111,16 +121,12 @@ class Synthesis:
             limitations.append('The evidence budget could not cover: ' + '; '.join(missing_titles))
         result = {'id': uuid.uuid4().hex, 'created': datetime.now(timezone.utc).isoformat(), 'question': question,
                   'provider': chosen.name, 'model': chosen.model, 'provider_attempts': attempts,
-                  'provider_preference': preference or getattr(router, 'preference', chosen.name),
+                  'provider_preference': preference or getattr(self.provider, 'preference', chosen.name),
                   'prompt_version': PROMPT_VERSION, 'guard_version': GUARD_VERSION, 'claims': accepted, 'rejected_claims': rejected,
                   'insufficient_evidence': partial, 'limitations': limitations,
                   'evidence': retrieval['evidence'], 'trace': retrieval['trace'], 'usage': usage, 'cached': False,
                   'duration_seconds': round(time.perf_counter() - started, 3),
                   'verification_note': 'Citations are copied from original PDF passages and checked for page provenance. An AI reviewer checks claim support; mistakes remain possible, so inspect the sources.'}
-        serialized = json.dumps(result)
-        with self.corpus.db() as db:
-            db.execute('INSERT OR REPLACE INTO cache VALUES (?,?)', (key, serialized))
-            db.execute('INSERT INTO history VALUES (?,?,?)', (result['id'], result['created'], serialized))
         return result
 
     def _generate_and_review(self, provider, question, evidence):

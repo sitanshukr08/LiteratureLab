@@ -12,6 +12,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .core import Corpus, InputError
 from .sessions import SessionNotFoundError, SessionStore, UNSET
+from .agent import ResearchAgent, TurnFailure
 from .synthesis import Synthesis, ProviderError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +32,15 @@ class SessionCreate(BaseModel):
     paper_ids: list[str] = Field(default_factory=list, max_length=30)
     provider: Literal['auto', 'gemini', 'groq'] = 'auto'
     strategy: Literal['dense', 'hybrid', 'adaptive'] = 'adaptive'
+
+
+class SessionMessage(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    message: str = Field(min_length=1, max_length=1200)
+
+
+class SessionRetry(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
 
 
 class SessionUpdate(BaseModel):
@@ -142,7 +152,21 @@ def _register_routes(app: FastAPI, library: Corpus, engine: Synthesis):
         return FileResponse(ROOT / 'web/index.html')
 
 
-def _register_session_routes(app: FastAPI, sessions: SessionStore):
+def _register_session_routes(app: FastAPI, sessions: SessionStore, agent: ResearchAgent):
+    @app.post('/api/sessions/{session_id}/messages')
+    def submit_message(session_id: str, payload: SessionMessage):
+        try:
+            return agent.submit(session_id, payload.message)
+        except TurnFailure as failure:
+            return JSONResponse(failure.turn, status_code=failure.status)
+
+    @app.post('/api/sessions/{session_id}/retry')
+    def retry_message(session_id: str, payload: SessionRetry):
+        try:
+            return agent.retry(session_id)
+        except TurnFailure as failure:
+            return JSONResponse(failure.turn, status_code=failure.status)
+
     @app.post('/api/sessions')
     def create_session(payload: SessionCreate):
         return sessions.create_session(payload.paper_ids, payload.provider, payload.strategy)
@@ -177,10 +201,11 @@ def create_app(corpus=None):
     library = corpus or Corpus(ROOT / 'data')
     engine = Synthesis(library)
     sessions = SessionStore(library)
-    app.state.corpus, app.state.engine, app.state.sessions = library, engine, sessions
+    agent = ResearchAgent(library, sessions, engine)
+    app.state.corpus, app.state.engine, app.state.sessions, app.state.agent = library, engine, sessions, agent
     _register_boundaries(app)
     _register_routes(app, library, engine)
-    _register_session_routes(app, sessions)
+    _register_session_routes(app, sessions, agent)
     app.mount('/assets', StaticFiles(directory=ROOT / 'web', check_dir=False), name='assets')
     return app
 

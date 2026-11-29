@@ -94,10 +94,11 @@ class SessionStore:
     def _format_session(self, row, available: set[str], turns: list[dict] | None = None) -> dict:
         stored = json.loads(row[3])
         ctx = json.loads(row[6])
+        lost = [pid for pid in ctx.get('referent_paper_ids', []) if pid in stored and pid not in available]
         ctx['referent_paper_ids'] = [pid for pid in ctx.get('referent_paper_ids', []) if pid in available]
         data = {
             'id': row[0], 'created': row[1], 'updated': row[2],
-            'paper_ids': stored,
+            'paper_ids': stored, 'unavailable_referent_paper_ids': lost,
             'available_paper_ids': [pid for pid in stored if pid in available],
             'unavailable_paper_ids': [pid for pid in stored if pid not in available],
             'provider': row[4], 'strategy': row[5], 'context': ctx,
@@ -179,6 +180,10 @@ class SessionStore:
             if paper_ids is not UNSET:
                 allowed = set(new_papers)
                 ctx['referent_paper_ids'] = [pid for pid in ctx.get('referent_paper_ids', []) if pid in allowed]
+                pending = ctx.get('pending')
+                if isinstance(pending, dict) and pending.get('reason') in {'paper', 'unavailable'}:
+                    candidates = [pid for pid in pending.get('candidate_paper_ids', []) if pid in allowed]
+                    ctx['pending'] = dict(pending, candidate_paper_ids=candidates) if candidates else None
             db.execute(
                 'UPDATE sessions SET updated=?, paper_ids=?, provider=?, strategy=?, context=? WHERE id=?',
                 (_now(), json.dumps(new_papers), new_provider, new_strategy, json.dumps(ctx), session_id),
