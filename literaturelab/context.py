@@ -169,7 +169,7 @@ class ContextResolver:
         if pending:
             return pending
         local = _local_route(normal, message, session, scope)
-        if local:
+        if local and local['action'] != 'clarify':
             if local['action'] == 'social':
                 lost = session.get('unavailable_referent_paper_ids', [])
                 local['pending'] = (_pending('', lost, 'unavailable') if lost else session['context'].get('pending'))
@@ -183,6 +183,8 @@ class ContextResolver:
         if lost and (not active or _ambiguous_names(normal, papers, scope)):
             return _result('clarify', reply='The earlier source was removed or is unavailable. Restore it or name another selected paper.',
                            pending=_pending(message, lost, 'unavailable'))
+        if local:
+            return local
         ambiguous = _ambiguous_names(normal, papers, scope)
         if ambiguous:
             return _result('clarify', reply='Which selected paper do you mean: ' + _title_list(ambiguous, papers) + '?',

@@ -353,3 +353,17 @@ def test_ambiguous_alias_is_not_a_valid_replacement_for_unavailable_source(env):
     assert send(client, sid, 'Explain Shared method').json()['outcome'] == 'clarify'
     assert send(client, sid, 'What about the limitations?').json()['outcome'] == 'clarify'
     assert len(first.calls) == calls
+
+
+def test_empty_scope_does_not_erase_unavailable_identity_before_partial_restore(env):
+    corpus, app, client, first, second, a, b = env
+    original_b = (corpus.root / 'pdfs' / f'{b}.pdf').read_bytes()
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    corpus.delete(b)
+    assert send(client, sid, 'Explain more simply').json()['outcome'] == 'clarify'
+    corpus.ingest(original_b, 'beacon.pdf', aliases=['Beacon'])
+    calls = len(first.calls)
+    assert send(client, sid, 'What limitations?').json()['outcome'] == 'clarify'
+    assert len(first.calls) == calls
