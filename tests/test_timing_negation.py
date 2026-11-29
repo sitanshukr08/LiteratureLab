@@ -110,3 +110,36 @@ def test_prospective_wording_cannot_hide_empirical_timing_assertions(text, unmea
     item['kind'] = 'inference'
     accepted, rejected = validate_claims([item], unmeasured_timing_sources)
     assert not accepted and rejected
+
+
+@pytest.mark.parametrize('supported', [True, False])
+def test_measurement_proposal_still_requires_same_provider_review(tmp_path, supported):
+    import json
+    from types import SimpleNamespace
+    from literaturelab.core import Corpus
+    from literaturelab.synthesis import Synthesis
+    from test_core import FakeEmbedder, pdf_bytes
+    quote = ('The experiment did not measure retrieval latency, and its accuracy result cannot establish '
+             'how quickly the retrieval system runs. ')
+    corpus = Corpus(tmp_path, FakeEmbedder())
+    paper = corpus.ingest(pdf_bytes(body=quote * 5), 'study.pdf')
+    engine = Synthesis(corpus)
+    calls = []
+    def complete(messages, schema):
+        calls.append(schema.__name__)
+        payload = json.loads(messages[-1]['content'])
+        if schema.__name__ == 'Draft':
+            return {'claims': [{'kind': 'inference',
+                                'text': 'I recommend measuring retrieval latency to assess runtime.',
+                                'evidence': [{'id': payload['sources'][0]['id'], 'span': 0}]}],
+                    'insufficient_evidence': False, 'limitations': []}, {}
+        assert payload['claims'][0]['kind'] == 'inference'
+        assert 'did not measure retrieval latency' in payload['claims'][0]['citations'][0]['quote']
+        return {'checks': [{'index': 0, 'supported': supported,
+                            'classification': 'inference' if supported else 'unsupported',
+                            'reason': 'Synthetic boundary verdict.'}], 'insufficient_evidence': False}, {}
+    engine.provider = SimpleNamespace(name='synthetic', model='offline', complete=complete)
+    result = engine.ask('What timing experiment should be proposed?', [paper['id']])
+    assert calls == ['Draft', 'Review']
+    assert bool(result['claims']) is supported
+    assert bool(result['rejected_claims']) is not supported
