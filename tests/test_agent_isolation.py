@@ -277,3 +277,34 @@ def test_deliberate_selection_change_clears_unavailable_pending(env):
     assert updated['context']['pending'] is None
     result = send(client, sid, 'what are its limitations?').json()
     assert result['result']['trace']['requested_papers'] == [b]
+
+
+@pytest.mark.parametrize('question', ['what are the limitations of this paper?', 'explain this paper'])
+def test_deleted_deictic_reference_never_substitutes_selected_paper(env, question):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    calls = len(first.calls)
+    assert send(client, sid, question).json()['outcome'] == 'clarify'
+    assert len(first.calls) == calls
+    explicit = send(client, sid, 'Explain Beacon method').json()
+    assert explicit['result']['trace']['requested_papers'] == [b]
+
+
+def test_restored_marker_acknowledgement_is_not_research(env):
+    corpus, app, client, first, second, a, b = env
+    original = (corpus.root / 'pdfs' / f'{a}.pdf').read_bytes()
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    assert send(client, sid, 'what are its limitations?').json()['outcome'] == 'clarify'
+    assert corpus.ingest(original, 'atlas.pdf', aliases=['Atlas'])['id'] == a
+    calls = len(first.calls)
+    ack = send(client, sid, 'okay').json()
+    assert ack['outcome'] == 'social' and ack['resolved_query'] is None
+    assert len(first.calls) == calls
+    follow = send(client, sid, 'what are the limitations of this paper?').json()
+    assert follow['result']['trace']['requested_papers'] == [a]
+    assert follow['resolved_query'].strip()
+    assert {r['paper_id'] for c in follow['result']['claims'] for r in c['evidence']} == {a}

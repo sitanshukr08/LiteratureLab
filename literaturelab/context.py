@@ -69,6 +69,8 @@ def _pending(query, ids, reason):
 
 
 def _result(action, query='', ids=(), reply='', pending=None):
+    if action == 'research' and not query.strip():
+        action, reply = 'clarify', 'What would you like to ask about the selected paper?'
     return {'action': action, 'query': query, 'paper_ids': list(ids),
             'reply': reply, 'pending': pending}
 
@@ -134,6 +136,8 @@ def _continue_pending(normal, message, session, papers, scope, active):
     previous = session['context'].get('pending')
     if not isinstance(previous, dict):
         return None
+    if previous.get('reason') == 'unavailable':
+        return None
     candidates = set(previous.get('candidate_paper_ids', []))
     short = active and len(active) == 1 and _short_paper_reply(normal, active, papers)
     if previous.get('reason') == 'paper':
@@ -158,6 +162,9 @@ class ContextResolver:
         active = named & scope
         outside = _outside_mentions(normal, papers, scope)
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
+        previous = session['context'].get('pending')
+        if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
+            retained |= set(previous.get('candidate_paper_ids', [])) & scope
         pending = _continue_pending(normal, message, session, papers, scope, active)
         if pending:
             return pending
@@ -184,16 +191,16 @@ class ContextResolver:
         previous = session['context'].get('pending')
         if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
             lost |= set(previous.get('candidate_paper_ids', [])) - scope
-        if not active and lost and re.search(r'\b(?:it|its|that|they|their|again)\b', normal):
+        singular = bool(re.search(r'\b(?:it|its|(?:this|that) paper)\b', normal))
+        contextual_reference = singular or bool(re.search(r'\b(?:that|they|their|again)\b', normal))
+        if not active and lost and contextual_reference:
             return _result('clarify', reply='The earlier source is unavailable. Restore it or name another selected paper.',
                            pending=_pending(message, lost, 'unavailable'))
-        singular = bool(re.search(r'\b(?:it|its|this paper|that paper)\b', normal))
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):
             choices = retained or scope
             return _result('clarify', reply='Which paper do you mean: ' + _title_list(choices, papers) + '?',
                            pending=_pending(message, choices, 'paper'))
-        if not active and not retained and len(scope) > 1 and re.search(
-                r'\b(?:it|its|that|again|they|their)\b', normal) and not re.search(
+        if not active and not retained and len(scope) > 1 and contextual_reference and not re.search(
                 r'\bcompar\w*\b', normal):
             return _result('clarify', reply='Which selected paper or earlier result do you mean?',
                            pending=_pending(message, scope, 'paper'))
@@ -272,7 +279,7 @@ class ContextResolver:
                 and re.search(r'\b(?:compar\w*|which did better|difference)\b', normal)):
             proposed = retained
         if (len(retained) == 1 and not _mentioned(normal, papers)
-                and re.search(r'\b(?:it|its|that|simpler|more simply)\b', normal)
+                and re.search(r'\b(?:it|its|(?:this|that) paper|that|simpler|more simply)\b', normal)
                 and not re.search(r'\bcompar\w*\b', normal)):
             proposed = retained
         if decision.action == 'research' and not decision.query.strip():

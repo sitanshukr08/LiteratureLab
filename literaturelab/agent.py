@@ -158,6 +158,9 @@ class ResearchAgent:
         scope = set(session['available_paper_ids'])
         named = _mentioned(normalize_question(message), papers) & scope
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
+        pending = session['context'].get('pending')
+        if isinstance(pending, dict) and pending.get('reason') == 'unavailable':
+            retained |= set(pending.get('candidate_paper_ids', [])) & scope
         target = named or retained or scope
 
         def relevant(prior):
