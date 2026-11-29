@@ -1,0 +1,170 @@
+"""Contextual turn orchestration over the existing session and grounded synthesis pipeline."""
+import re
+import time
+
+from pydantic import ValidationError
+
+from .common import InputError
+from .context import ContextResolver
+from .grounding import validate_claims
+from .providers import ProviderError, ProviderRouter
+
+
+class TurnFailure(Exception):
+    def __init__(self, turn, status):
+        self.turn, self.status = turn, status
+
+
+def _failure_code(error):
+    """Classify only established safe provider statuses and fixed adapter messages."""
+    if not isinstance(error, ProviderError):
+        return 'internal_error'
+    message = str(error)
+    if error.status == 429:
+        return 'provider_quota'
+    if 'declined' in message:
+        return 'provider_refusal'
+    if 'invalid structured' in message or 'output limit' in message or 'complete answer' in message:
+        return 'provider_invalid'
+    if 'timed out' in message:
+        return 'provider_timeout'
+    if 'API key' in message or 'GEMINI_MODEL' in message or 'configured generation provider' in message:
+        return 'provider_auth'
+    return 'provider_unavailable'
+
+
+def _failure_status(error):
+    if isinstance(error, ProviderError):
+        return error.status if error.status in {422, 429, 502, 503} else 502
+    return 502
+
+
+class ResearchAgent:
+    def __init__(self, corpus, sessions, engine):
+        self.corpus, self.sessions, self.engine = corpus, sessions, engine
+        self.resolver = ContextResolver()
+
+    def submit(self, session_id, message):
+        turn = self.sessions.begin_turn(session_id, message)
+        return self._process(turn)
+
+    def retry(self, session_id):
+        turn = self.sessions.retry_last_turn(session_id)
+        return self._process(turn)
+
+    def _available(self):
+        with self.corpus.db() as db:
+            return self.sessions._available_ids_in_db(db)
+
+    def _valid_evidence(self, result, ids):
+        evidence = result.get('evidence', [])
+        nodes = {n['id']: n for n in self.corpus.nodes()}
+        if not evidence or not set(ids) <= self._available():
+            return False
+        for item in evidence:
+            node = nodes.get(item.get('id'))
+            if (not node or node['paper_id'] not in ids or
+                    item.get('paper_id') != node['paper_id'] or
+                    item.get('text', '') not in node['text'] or
+                    not set(item.get('pages', [])) <= set(node['pages'])):
+                return False
+        claims = result.get('claims', [])
+        checked, rejected = validate_claims(claims, evidence) if claims else ([], [])
+        return bool(claims) and len(checked) == len(claims) and not rejected
+
+    def _inspect(self, session, ids):
+        prior = [t for t in session['turns'][-5:-1] if t['status'] == 'completed'
+                 and t['outcome'] in {'answer', 'partial', 'inspect'} and t.get('result', {}).get('claims')]
+        for turn in reversed(prior):
+            result = turn['result']
+            used = {ref['paper_id'] for claim in result['claims'] for ref in claim['evidence']}
+            if used and used <= set(ids):
+                if not self._valid_evidence(result, used):
+                    return {'outcome': 'abstain', 'result': {
+                        'claims': [], 'reply': 'The original supporting source is unavailable or cannot be revalidated.'}}
+                return {'outcome': 'inspect', 'result': {
+                    'claims': result['claims'], 'evidence': result['evidence'],
+                    'reply': 'These are the original passages supporting the earlier answer.'}}
+        return {'outcome': 'clarify', 'result': {
+            'claims': [], 'reply': 'Which earlier answer would you like to inspect?'}}
+
+    def _finish(self, turn, decision, outcome, result, query=None):
+        context = {'referent_paper_ids': decision['paper_ids'] if outcome in {'answer', 'partial', 'inspect'} else [],
+                   'pending': decision.get('pending')}
+        if outcome not in {'answer', 'partial', 'inspect'}:
+            current = self.sessions.get_session(turn['session_id'])['context']
+            context['referent_paper_ids'] = current.get('referent_paper_ids', [])
+        with self.corpus.lock:
+            if outcome in {'answer', 'partial', 'inspect'} and result.get('claims'):
+                if not self._valid_evidence(result, decision['paper_ids']):
+                    raise InputError('A selected source is no longer available.')
+            return self.sessions.complete_turn(turn['session_id'], turn['id'], expected_attempt=turn['attempt'],
+                                               outcome=outcome, result=result, resolved_query=query, context=context)
+
+    def _nonresearch(self, turn, session, decision):
+        action = decision['action']
+        if action == 'inspect':
+            inspected = self._inspect(session, decision['paper_ids'])
+            return self._finish(turn, decision, inspected['outcome'], inspected['result'])
+        return self._finish(turn, decision, action,
+                            {'claims': [], 'reply': decision['reply']})
+
+    def _research(self, turn, decision, chosen, attempts, started, papers):
+        ids = decision['paper_ids']
+        allowed = set(turn['scope']['paper_ids'])
+        if not ids or not set(ids) <= allowed:
+            raise InputError('Contextual source scope is unavailable.')
+        with self.corpus.lock:
+            if not set(ids) <= self._available():
+                raise InputError('A selected source is no longer available.')
+            retrieval = self.corpus.search(decision['query'], ids, turn['scope']['strategy'])
+        if any(node['paper_id'] not in ids for node in retrieval['evidence']):
+            raise InputError('Contextual source scope is unavailable.')
+        draft, accepted, rejected, usage = self.engine._generate_and_review(
+            chosen, decision['query'], retrieval['evidence'])
+        attempts.append({'provider': chosen.name, 'model': chosen.model, 'outcome': 'completed'})
+        result = self.engine._assemble_result(decision['query'], retrieval, chosen, draft, accepted,
+                                               rejected, usage, attempts, turn['scope']['provider'],
+                                               started, papers)
+        if len(ids) > 1 and re.search(r'\b(?:compar\w*|difference|which did better)\b', decision['query'], re.I):
+            cited = {ref['paper_id'] for claim in accepted for ref in claim['evidence']}
+            missing = set(ids) - cited
+            if missing:
+                titles = [p['title'] for p in papers if p['id'] in missing]
+                result['limitations'].append('No supported claim was established for: ' + '; '.join(titles))
+                result['insufficient_evidence'] = True
+        outcome = 'partial' if accepted and result['insufficient_evidence'] else 'answer' if accepted else 'abstain'
+        return self._finish(turn, decision, outcome, result, decision['query'])
+
+    def _process(self, turn):
+        started, attempts = time.perf_counter(), []
+        try:
+            with self.engine.lock:
+                session = self.sessions.get_session(turn['session_id'])
+                history = self.sessions.bounded_history(turn['session_id'])
+                papers = self.corpus.papers()
+                direct = self.resolver.resolve(turn['message'], session, papers, history)
+                if direct and direct['action'] not in {'research'}:
+                    return self._nonresearch(turn, session, direct)
+                router = self.engine.provider
+                candidates = router.candidates(turn['scope']['provider']) if isinstance(router, ProviderRouter) else [router]
+                for index, chosen in enumerate(candidates):
+                    try:
+                        decision = direct or self.resolver.resolve(
+                            turn['message'], session, papers, history, chosen)
+                        if decision['action'] != 'research':
+                            return self._nonresearch(turn, session, decision)
+                        return self._research(turn, decision, chosen, attempts, started, papers)
+                    except ValidationError as exc:
+                        raise ProviderError('Provider returned an invalid structured decision.', 502) from exc
+                    except ProviderError as exc:
+                        attempts.append({'provider': chosen.name, 'model': chosen.model,
+                                         'outcome': 'failed', 'status': exc.status,
+                                         'provider_http_status': getattr(chosen, 'last_http_status', None)})
+                        if not exc.fallback_allowed or index == len(candidates) - 1:
+                            raise
+        except Exception as exc:
+            code = 'source_unavailable' if isinstance(exc, InputError) else _failure_code(exc)
+            failed = self.sessions.fail_turn(turn['session_id'], turn['id'], code,
+                                             expected_attempt=turn['attempt'])
+            raise TurnFailure(failed, 503 if code == 'source_unavailable' else _failure_status(exc)) from exc
