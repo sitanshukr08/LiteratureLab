@@ -99,9 +99,9 @@ class ResearchAgent:
             'claims': [], 'reply': 'Which earlier answer would you like to inspect?'}}
 
     def _finish(self, turn, decision, outcome, result, query=None):
-        context = {'referent_paper_ids': decision['paper_ids'] if outcome in {'answer', 'partial', 'inspect'} else [],
+        context = {'referent_paper_ids': decision['paper_ids'] if decision['action'] == 'research' or outcome in {'answer', 'partial', 'inspect'} else [],
                    'pending': decision.get('pending')}
-        if outcome not in {'answer', 'partial', 'inspect'} or (outcome == 'inspect' and decision.get('preserve_referents')):
+        if (decision['action'] != 'research' and outcome not in {'answer', 'partial', 'inspect'}) or (outcome == 'inspect' and decision.get('preserve_referents')):
             current = self.sessions.get_session(turn['session_id'])['context']
             context['referent_paper_ids'] = current.get('referent_paper_ids', [])
         with self.corpus.lock:

@@ -130,30 +130,41 @@ def _carry_query(session, retained, active, papers):
     return query
 
 
+def _continue_pending(normal, message, session, papers, scope, active):
+    previous = session['context'].get('pending')
+    if not isinstance(previous, dict):
+        return None
+    candidates = set(previous.get('candidate_paper_ids', []))
+    short = active and len(active) == 1 and _short_paper_reply(normal, active, papers)
+    if previous.get('reason') == 'paper':
+        if short and active <= candidates and not _ambiguous_names(normal, papers, scope):
+            return _result('research', previous.get('query', ''), active)
+        return None
+    continuation = re.fullmatch(r'(?:ok|okay|now|done|please|go ahead)(?: now)?(?: compare(?: methods)?)?', normal)
+    if not short and not continuation:
+        return None
+    if short or not candidates or not candidates <= scope:
+        return _result('clarify', reply='Select every required source and confirm the complete pending task.',
+                       pending=previous)
+    return _result('research', previous.get('query', ''), candidates)
+
+
 class ContextResolver:
     def resolve(self, message, session, papers, history, provider=None):
         """Return a small decision; model output never grants source access."""
         normal = normalize_question(message)
         scope = set(session['available_paper_ids'])
-        all_ids = {p['id'] for p in papers}
         named = _mentioned(normal, papers)
         active = named & scope
         outside = _outside_mentions(normal, papers, scope)
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
-        previous = session['context'].get('pending')
-        if isinstance(previous, dict):
-            candidates = set(previous.get('candidate_paper_ids', [])) & all_ids
-            if active and active <= candidates and len(active) == 1 and _short_paper_reply(normal, active, papers):
-                return _result('research', previous.get('query', ''), active)
-            if previous.get('reason') == 'selection' and candidates and not candidates <= scope and re.match(
-                    r'^(?:ok|okay|now|done|please|go ahead)\b', normal):
-                return _result('clarify', reply='Select every requested paper in this session first: '
-                               + _title_list(candidates - scope, papers),
-                               pending=_pending(previous.get('query', ''), candidates, 'selection'))
-            if candidates and candidates <= scope and re.match(r'^(?:ok|okay|now|done|please|go ahead)\b', normal):
-                return _result('research', previous.get('query', ''), candidates)
+        pending = _continue_pending(normal, message, session, papers, scope, active)
+        if pending:
+            return pending
         local = _local_route(normal, message, session, scope)
         if local:
+            if local['action'] == 'social':
+                local['pending'] = session['context'].get('pending')
             return local
         ambiguous = _ambiguous_names(normal, papers, scope)
         if ambiguous:
@@ -168,6 +179,11 @@ class ContextResolver:
                            pending=_pending(message, scope, 'paper'))
         if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote)|original (?:source|passage|evidence))\b', normal):
             return _result('inspect', ids=active)
+        recent = [t for t in session.get('turns', [])[-5:-1] if t.get('resolved_query')]
+        if not active and not retained and recent and re.search(r'\b(?:it|its|that|they|their|again)\b', normal):
+            target = (recent[-1].get('result') or {}).get('trace', {}).get('requested_papers', [])
+            if set(target) & set(session['unavailable_paper_ids']):
+                return _result('clarify', reply='The earlier source is unavailable. Restore it or name another selected paper.')
         singular = bool(re.search(r'\b(?:it|its|this paper|that paper)\b', normal))
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):
             choices = retained or scope

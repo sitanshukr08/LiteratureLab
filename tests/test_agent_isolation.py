@@ -173,3 +173,57 @@ def test_shared_unselected_alias_does_not_poison_pending_selection(env):
     resumed = send(client, sid, 'okay now compare methods').json()
     assert set(resumed['result']['trace']['requested_papers']) == {a, b}
     assert c not in resumed['scope']['paper_ids']
+
+
+def test_pending_tasks_respect_current_intent_and_required_sources(env):
+    corpus, app, client, first, second, a, b = env
+    c = corpus.ingest(pdf_bytes('Cedar Paper'), 'cedar.pdf', aliases=['Cedar'])['id']
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    send(client, sid, 'Compare Atlas and Beacon methods')
+    assert send(client, sid, 'Atlas').json()['outcome'] == 'clarify'
+    client.patch(f'/api/sessions/{sid}', json={'paper_ids': [a, b, c]})
+    assert send(client, sid, 'Beacon').json()['outcome'] == 'clarify'
+    cedar = send(client, sid, 'okay now explain Cedar').json()
+    assert cedar['result']['trace']['requested_papers'] == [c]
+    send(client, sid, 'Compare Atlas and Beacon methods')
+    assert send(client, sid, 'what is its limitation?').json()['outcome'] == 'clarify'
+    assert send(client, sid, 'okay').json()['outcome'] == 'social'
+    session = client.get(f'/api/sessions/{sid}').json()
+    assert session['context']['pending']['reason'] == 'paper'
+    assert send(client, sid, 'Atlas').json()['result']['trace']['requested_papers'] == [a]
+
+
+def test_abstention_switches_referent_before_anaphoric_followup(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Beacon method')
+    first.false_claim = True
+    assert send(client, sid, 'Explain Atlas method').json()['outcome'] == 'abstain'
+    assert client.get(f'/api/sessions/{sid}').json()['context']['referent_paper_ids'] == [a]
+    first.false_claim = False
+    result = send(client, sid, 'what are its limitations?').json()
+    assert result['result']['trace']['requested_papers'] == [a]
+    assert {r['paper_id'] for c in result['result']['claims'] for r in c['evidence']} == {a}
+
+
+def test_deleted_referent_does_not_substitute_remaining_paper(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    calls = len(first.calls)
+    assert send(client, sid, 'what are its limitations?').json()['outcome'] == 'clarify'
+    assert len(first.calls) == calls
+    assert client.get(f'/api/sessions/{sid}').json()['context']['referent_paper_ids'] == []
+    result = send(client, sid, 'Explain Beacon method').json()
+    assert result['result']['trace']['requested_papers'] == [b]
+    assert {r['paper_id'] for c in result['result']['claims'] for r in c['evidence']} == {b}
+
+
+def test_pending_selection_keeps_deleted_required_participant(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    send(client, sid, 'Compare Atlas and Beacon methods')
+    corpus.delete(b)
+    assert send(client, sid, 'okay now compare methods').json()['outcome'] == 'clarify'
+    assert set(client.get(f'/api/sessions/{sid}').json()['context']['pending']['candidate_paper_ids']) == {a, b}
