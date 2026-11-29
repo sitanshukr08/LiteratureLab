@@ -196,7 +196,7 @@ class ContextResolver:
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
         if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote|citation)|'
-                     r'(?:inspect|view|see)\b.{0,60}\b(?:previous|earlier|last|original|supporting)\b.{0,30}\b(?:answer|result|claim|passage|evidence|source)|'
+                     r'(?:inspect|view|see)\b.{0,60}\b(?:answers?|results?|claims?|passages?|evidence|sources?|quotes?|citations?)|'
                      r'original (?:source|passage|evidence))\b', normal):
             return _result('inspect', ids=active)
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):
@@ -234,9 +234,9 @@ class ContextResolver:
             return _result('research', message if named else f'{message} ({title})', ids)
         if provider is None:
             return None
-        return self._model_resolve(message, session, papers, history, provider, scope, retained, research_hint)
+        return self._model_resolve(message, session, papers, history, provider, scope, retained)
 
-    def _model_resolve(self, message, session, papers, history, provider, scope, retained, research_hint):
+    def _model_resolve(self, message, session, papers, history, provider, scope, retained):
         prompt = {'message': message, 'history': history,
                   'selected_papers': [{'id': p['id'], 'title': p['title']} for p in papers if p['id'] in scope],
                   'retained_paper_ids': sorted(retained)}
@@ -289,10 +289,11 @@ class ContextResolver:
         if decision.action == 'research' and not decision.query.strip():
             return _result('clarify', reply='What would you like to ask about that paper?',
                            pending=_pending(message, proposed, 'paper'))
+        operation = re.search(r'\b(?:explain|introduc|compar|assess|evaluat|recommend|simplif|summari[sz])\w*\b', normal)
         if decision.action == 'inspect' and not any(
                 t['status'] == 'completed' and (t.get('result') or {}).get('claims') and
                 {r['paper_id'] for c in t['result']['claims'] for r in c['evidence']} <= proposed
                 for t in session.get('turns', [])[-5:-1]):
-            return _result('research', message, proposed) if research_hint and len(proposed) == 1 else _result(
+            return _result('research', message, proposed) if operation and len(proposed) == 1 else _result(
                 'clarify', reply='Which selected paper or earlier answer do you mean?')
         return _result(decision.action, decision.query or message, proposed, task=message)

@@ -232,7 +232,8 @@ def test_invalid_source_decision_cannot_erase_original_pending_task(env, monkeyp
 
 
 @pytest.mark.parametrize('message', ['Can I inspect your previous answer?',
-                                     'Could I view the last result?', 'Can I inspect your previous claim?'])
+                                     'Could I view the last result?', 'Can I inspect your previous claim?',
+                                     'Can I inspect the evidence for that result?', 'Could I see citations for that statement?'])
 def test_genuine_inspection_without_target_never_generates_new_research(env, monkeypatch, message):
     corpus, app, client, first, second, a, b = env
     sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
