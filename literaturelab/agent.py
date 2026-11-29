@@ -153,22 +153,17 @@ class ResearchAgent:
         scope = set(session['available_paper_ids'])
         named = _mentioned(normalize_question(message), papers) & scope
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
-        comparative = re.search(r'\b(?:compar\w*|difference|which did better)\b', message, re.I)
-        target = scope if comparative else named or retained or scope
-        relevant = []
-        for prior in session['turns']:
-            if prior['status'] != 'completed':
-                continue
+        target = named or retained or scope
+
+        def relevant(prior):
             if prior['outcome'] in {'answer', 'partial', 'inspect'}:
                 claims = (prior.get('result') or {}).get('claims', [])
                 cited = {ref.get('paper_id') for claim in claims for ref in claim.get('evidence', [])}
                 historical_scope = set(prior['scope'].get('paper_ids', []))
-                if not cited or not cited <= historical_scope or not cited <= target:
-                    continue
-            elif prior['outcome'] not in {'social', 'redirect'}:
-                continue
-            relevant.append(prior)
-        return bounded_history_window(relevant)
+                return bool(cited and cited <= historical_scope and cited <= target)
+            return prior['outcome'] in {'social', 'redirect'}
+
+        return bounded_history_window(session['turns'], turn_filter=relevant)
 
     def _process(self, turn):
         started, attempts = time.perf_counter(), []

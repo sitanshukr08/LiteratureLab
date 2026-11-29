@@ -54,24 +54,24 @@ def safe_error_message(error_code: str) -> str:
 
 
 def bounded_history_window(turns: list[dict], max_messages: int = MAX_HISTORY_MESSAGES,
-                           max_words: int = MAX_HISTORY_WORDS) -> list[dict]:
+                           max_words: int = MAX_HISTORY_WORDS, turn_filter=None) -> list[dict]:
     msg_cap = min(max(1, int(max_messages)), MAX_HISTORY_MESSAGES)
     word_cap = min(max(1, int(max_words)), MAX_HISTORY_WORDS)
     messages = []
     for turn in turns:
         if turn['status'] != 'completed':
             continue
-        messages.append({'role': 'user', 'content': turn['message']})
+        messages.append(({'role': 'user', 'content': turn['message']}, turn))
         result = turn.get('result') or {}
         claims = [c.get('text', '') for c in result.get('claims', []) if c.get('text')]
         reply = result.get('reply') or (' '.join(claims) if claims else '')
         if reply.strip():
-            messages.append({'role': 'assistant', 'content': reply.strip()})
+            messages.append(({'role': 'assistant', 'content': reply.strip()}, turn))
     window, words = [], 0
-    for msg in reversed(messages):
+    for msg, turn in reversed(messages):
         count = len(msg['content'].split())
         if len(window) >= msg_cap or (window and words + count > word_cap) or count > word_cap:
             break
-        window.append(msg)
+        window.append((msg, turn))
         words += count
-    return list(reversed(window))
+    return [msg for msg, turn in reversed(window) if turn_filter is None or turn_filter(turn)]

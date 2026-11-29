@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from literaturelab.api import create_app
 from literaturelab.core import Corpus
 from test_agent import env, send  # reuse the synthetic PDF/provider integration fixture
-from test_core import FakeEmbedder
+from test_core import FakeEmbedder, pdf_bytes
 
 
 def test_model_history_excludes_other_paper_scientific_answer(env):
@@ -57,3 +57,30 @@ def test_pending_candidates_revalidate_on_selection_change(env):
     assert updated['context']['pending']['candidate_paper_ids'] == [a]
     resolved = send(client, sid, 'Atlas').json()
     assert resolved['result']['trace']['requested_papers'] == [a]
+
+
+def test_old_matching_paper_cannot_reenter_bounded_model_history(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    assert send(client, sid, 'What is the Atlas method?').json()['outcome'] == 'answer'
+    for _ in range(4):
+        assert send(client, sid, 'What is the Beacon method?').json()['outcome'] == 'answer'
+    assert send(client, sid, 'hi').json()['outcome'] == 'social'
+    result = send(client, sid, 'and elaborate on Atlas').json()
+    assert result['result']['trace']['requested_papers'] == [a]
+    prompt = json.loads([messages for name, messages in first.calls if name == 'Decision'][-1][-1]['content'])
+    assert all('Atlas method' not in item['content'] for item in prompt['history'])
+    assert all('Beacon method' not in item['content'] for item in prompt['history'])
+
+
+def test_comparison_history_excludes_unrelated_selected_paper(env):
+    corpus, app, client, first, second, a, b = env
+    c = corpus.ingest(pdf_bytes('Cedar Paper'), 'cedar.pdf', aliases=['Cedar'])['id']
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b, c]}).json()['id']
+    assert send(client, sid, 'What is the Cedar method?').json()['outcome'] == 'answer'
+    assert send(client, sid, 'Compare Atlas and Beacon methods').json()['outcome'] in {'answer', 'partial'}
+    result = send(client, sid, 'compare their limitations').json()
+    assert set(result['result']['trace']['requested_papers']) == {a, b}
+    prompt = json.loads([messages for name, messages in first.calls if name == 'Decision'][-1][-1]['content'])
+    assert all('Cedar method' not in item['content'] for item in prompt['history'])
+    assert any('Atlas and Beacon' in item['content'] for item in prompt['history'])
