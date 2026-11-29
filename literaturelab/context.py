@@ -196,7 +196,7 @@ class ContextResolver:
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(message, scope, 'paper'))
         if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote|citation)|'
-                     r'(?:inspect|view|see)\b.{0,60}\b(?:answers?|results?|claims?|passages?|evidence|sources?|quotes?|citations?)|'
+                     r'^(?:(?:can|could|may|would) (?:i|we|you) |please )?(?:inspect|view|see)\b.{0,60}\b(?:answers?|results?|claims?|passages?|evidence|sources?|quotes?|citations?)|'
                      r'original (?:source|passage|evidence))\b', normal):
             return _result('inspect', ids=active)
         if singular and not active and (len(retained) > 1 or (not retained and len(scope) > 1)):

@@ -242,3 +242,14 @@ def test_genuine_inspection_without_target_never_generates_new_research(env, mon
     result = send(client, sid, message).json()
     assert result['outcome'] == 'clarify'
     assert not any(name in {'Draft', 'Review'} for name, _ in first.calls)
+
+
+def test_explaining_observed_results_is_not_previous_answer_inspection(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    send(client, sid, 'hey')
+    capture_provider(monkeypatch, first, action='inspect')
+    result = send(client, sid, 'Can you explain why we see different results?').json()
+    assert result['outcome'] == 'answer'
+    assert result['result']['trace']['requested_papers'] == [a]
+    assert [name for name, _ in first.calls][-2:] == ['Draft', 'Review']
