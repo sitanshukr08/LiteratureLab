@@ -30,7 +30,8 @@ class Adapter:
                 query = 'Explain the previous research topic more simply'
             elif 'limitations' in query:
                 query = 'What are the limitations of the retained paper?'
-            return {'action': 'research', 'query': query, 'paper_ids': ids[:1], 'clarification': ''}, {}
+            return {'action': 'research', 'query': query, 'paper_ids': ids[:1], 'clarification': '',
+                    'source_name': 'orion' if 'orion' in query.casefold() else ''}, {}
         if schema.__name__ == 'Draft':
             payload = json.loads(messages[-1]['content'])
             source = payload['sources'][0] if payload['sources'] else None
@@ -65,7 +66,6 @@ def env(tmp_path, monkeypatch):
 def send(client, sid, message):
     return client.post(f'/api/sessions/{sid}/messages', json={'message': message})
 
-
 def test_social_empty_scope_and_public_validation(env):
     corpus, app, client, first, second, a, b = env
     sid = client.post('/api/sessions', json={'paper_ids': []}).json()['id']
@@ -82,7 +82,6 @@ def test_social_empty_scope_and_public_validation(env):
     assert client.post(f'/api/sessions/{sid}/messages', json={'message': 'hi'},
                        headers={'Origin': 'https://evil.example'}).status_code == 403
     assert not first.calls
-
 
 def test_grounded_followup_inspect_restart_and_isolation(env):
     corpus, app, client, first, second, a, b = env
@@ -286,7 +285,8 @@ def test_lowercase_unknown_and_model_clarification_are_safe(env, monkeypatch):
     corpus, app, client, first, second, a, b = env
     sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
     unknown = send(client, sid, 'what is the method in orion?').json()
-    assert unknown['outcome'] == 'clarify' and not first.calls
+    assert unknown['outcome'] == 'clarify'
+    assert [name for name, _ in first.calls] == ['Decision']
     about = send(client, sid, 'What does the paper say about limitations?').json()
     assert about['outcome'] == 'answer'
     assert send(client, sid, 'What happens in experiments?').json()['outcome'] == 'answer'

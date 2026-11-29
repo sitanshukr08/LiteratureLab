@@ -131,3 +131,12 @@ def test_topical_in_phrases_are_not_unknown_paper_references(env):
         assert turn['result']['trace']['requested_papers'] == [a]
     unknown = send(client, sid, 'What is the method in Orion Paper?').json()
     assert unknown['outcome'] == 'clarify'
+
+
+def test_dataset_name_is_not_treated_as_an_unselected_paper(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    for question in ('What is the method in training?', 'What was the accuracy in LabQA?'):
+        turn = send(client, sid, question).json()
+        assert turn['outcome'] in {'answer', 'partial', 'abstain'}
+        assert turn['result']['trace']['requested_papers'] == [a]
