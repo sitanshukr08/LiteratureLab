@@ -79,3 +79,34 @@ def test_misleading_negation_does_not_imply_supported_speed(text, unmeasured_tim
                                          unmeasured_timing_sources)
     assert not accepted
     assert [item['text'] for item in rejected] == [text]
+
+
+@pytest.mark.parametrize('text', [
+    'I recommend measuring retrieval latency to assess runtime.',
+    'A useful next experiment would measure retrieval latency under identical conditions.',
+])
+def test_prospective_measurement_can_reach_support_review(text):
+    quote = ('The experiment did not measure retrieval latency, and its accuracy result cannot establish '
+             'how quickly the retrieval system runs.')
+    source = dict(citation_id='E1', id='atlas:1', paper_id='atlas', title='Atlas',
+                  section='Results', pages=[3], text=quote)
+    item = {'kind': 'inference', 'text': text, 'evidence': [{'id': 'E1', 'quote': quote}]}
+    accepted, rejected = validate_claims([item], [source])
+    assert not rejected and accepted[0]['kind'] == 'inference'
+    assert accepted[0]['evidence'][0]['pages'] == [3]
+
+
+@pytest.mark.parametrize('text', [
+    'I recommend measuring retrieval latency, which is low.',
+    'I recommend measuring retrieval latency because the method is faster.',
+    'A useful next experiment would measure retrieval latency and the method is faster.',
+    'I recommend measuring retrieval latency; the runtime is comparable to the baseline.',
+    'I recommend this method because its retrieval latency is lower.',
+    'I propose measuring runtime to prove that it guarantees lower latency.',
+    'I recommend measuring retrieval latency: it achieved 97 percent accuracy.',
+])
+def test_prospective_wording_cannot_hide_empirical_timing_assertions(text, unmeasured_timing_sources):
+    item = timing_claim(text, unmeasured_timing_sources)
+    item['kind'] = 'inference'
+    accepted, rejected = validate_claims([item], unmeasured_timing_sources)
+    assert not accepted and rejected

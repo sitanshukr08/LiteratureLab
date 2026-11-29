@@ -74,6 +74,12 @@ def grounding_issue(text, refs, kind='reported'):
                                 r'no (?:evidence|measurements?)|neither\b.{0,60}\bmeasur', clause, re.I)
             positive = re.search(r'\b(?:faster|slower|comparable|lower|higher|low|high)\b', clause, re.I)
             denied = re.search(r'(?:cannot|not) (?:establish|prove|show|demonstrate|imply)|no evidence', clause, re.I)
+            proposal = kind == 'inference' and re.search(
+                r'\b(?:recommend|propose|suggest)\s+(?:measuring|benchmarking|evaluating|testing)\b|'
+                r'\bexperiment\s+(?:would|could|should)\s+(?:measure|benchmark|evaluate|test)\b', clause, re.I)
+            assertion = re.search(r'\b(?:is|are|was|were|has|have|achieved|reported|proved|guarantee\w*|will)\b', clause, re.I)
+            if proposal and not assertion and not positive:
+                continue
             if not caution or (positive and not denied) or re.search(r'not (?:unknown|uncertain)', clause, re.I):
                 return 'The cited source expresses timing uncertainty; it cannot establish this positive performance claim.'
     return None
