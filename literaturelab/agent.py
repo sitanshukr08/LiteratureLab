@@ -140,7 +140,8 @@ class ResearchAgent:
             raise InputError('Contextual source scope is unavailable.')
         draft, accepted, rejected, usage = self.engine._generate_and_review(
             chosen, decision['query'], retrieval['evidence'],
-            task={'original_message': turn['message'], 'resolved_question': decision['query']})
+            task={'original_message': turn['message'], 'resolved_question': decision['query'],
+                  'request': decision.get('task', decision['query'])})
         attempts.append({'provider': chosen.name, 'model': chosen.model, 'outcome': 'completed'})
         result = self.engine._assemble_result(decision['query'], retrieval, chosen, draft, accepted,
                                                rejected, usage, attempts, turn['scope']['provider'],

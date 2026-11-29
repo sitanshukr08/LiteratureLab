@@ -64,15 +64,16 @@ def _short_paper_reply(message, ids, papers):
     return message in names or message.removesuffix(' please') in names
 
 
-def _pending(query, ids, reason):
-    return {'query': query[:1200], 'candidate_paper_ids': list(ids)[:30], 'reason': reason}
+def _pending(query, ids, reason, original_message=None):
+    return {'query': query[:1200], 'candidate_paper_ids': list(ids)[:30], 'reason': reason,
+            'original_message': original_message}
 
 
-def _result(action, query='', ids=(), reply='', pending=None):
+def _result(action, query='', ids=(), reply='', pending=None, task=None):
     if action == 'research' and not query.strip():
         action, reply = 'clarify', 'What would you like to ask about the selected paper?'
     return {'action': action, 'query': query, 'paper_ids': list(ids),
-            'reply': reply, 'pending': pending}
+            'reply': reply, 'pending': pending, 'task': task or query}
 
 
 def _local_route(normal, message, session, scope):
@@ -142,7 +143,7 @@ def _continue_pending(normal, message, session, papers, scope, active):
     short = active and len(active) == 1 and _short_paper_reply(normal, active, papers)
     if previous.get('reason') == 'paper':
         if short and active <= candidates and not _ambiguous_names(normal, papers, scope):
-            return _result('research', previous.get('query', ''), active)
+            return _result('research', previous.get('query', ''), active, task=previous.get('original_message'))
         return None
     continuation = re.fullmatch(r'(?:ok|okay|now|done|please|go ahead)(?: now)?(?: compare(?: methods)?)?', normal)
     if not short and not continuation:
@@ -150,7 +151,7 @@ def _continue_pending(normal, message, session, papers, scope, active):
     if short or not candidates or not candidates <= scope:
         return _result('clarify', reply='Select every required source and confirm the complete pending task.',
                        pending=previous)
-    return _result('research', previous.get('query', ''), candidates)
+    return _result('research', previous.get('query', ''), candidates, task=previous.get('original_message'))
 
 
 class ContextResolver:
@@ -269,15 +270,15 @@ class ContextResolver:
             reply = ('Which paper do you mean: ' + _title_list(choices, papers) + '?' if len(choices) > 1
                      else 'Which research point in ' + _title_list(choices, papers) + ' do you mean?')
             return _result('clarify', reply=reply,
-                           pending=_pending(message, choices, 'paper'))
-        if named and decision.action == 'research':
+                           pending=_pending(decision.query or message, choices, 'paper', message))
+        if named and decision.action in {'research', 'inspect'}:
             if re.search(r'\bcompar\w*\b', normal):
                 proposed |= named
             else:
                 proposed = named
         if not proposed or not proposed <= scope:
             return _result('clarify', reply='Which selected paper do you mean?',
-                           pending=_pending(decision.query or message, scope, 'paper'))
+                           pending=_pending(decision.query or message, scope, 'paper', message))
         if (len(retained) > 1 and not _mentioned(normal, papers)
                 and re.search(r'\b(?:compar\w*|which did better|difference)\b', normal)):
             proposed = retained
@@ -294,4 +295,4 @@ class ContextResolver:
                 for t in session.get('turns', [])[-5:-1]):
             return _result('research', message, proposed) if len(proposed) == 1 else _result(
                 'clarify', reply='Which selected paper or earlier answer do you mean?')
-        return _result(decision.action, decision.query or message, proposed)
+        return _result(decision.action, decision.query or message, proposed, task=message)

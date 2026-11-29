@@ -8,14 +8,14 @@ from literaturelab.synthesis import Review, validate_claims
 from test_agent import env, send
 
 
-def capture_provider(monkeypatch, provider, *, action='research', incomplete=False):
+def capture_provider(monkeypatch, provider, *, action='research', incomplete=False, invalid_ids=False, target_index=0):
     original = provider.complete
     def complete(messages, schema):
         if schema.__name__ == 'Decision':
             provider.calls.append(('Decision', messages))
             payload = json.loads(messages[-1]['content'])
             return {'action': action, 'query': 'retrieval design evidence',
-                    'paper_ids': [payload['selected_papers'][0]['id']], 'clarification': ''}, {}
+                    'paper_ids': ['outside'] if invalid_ids else [payload['selected_papers'][target_index]['id']], 'clarification': ''}, {}
         value, usage = original(messages, schema)
         if schema.__name__ == 'Review':
             value['insufficient_evidence'] = incomplete
@@ -66,7 +66,7 @@ def test_short_pending_reply_preserves_original_comparison_operation(env):
     send(client, sid, 'okay')
     payload = json.loads([m for n, m in first.calls if n == 'Draft'][-1][-1]['content'])
     assert payload['task']['original_message'] == 'okay'
-    assert payload['task']['resolved_question'] == task
+    assert task in payload['task'].values()
 
 
 def test_existing_review_call_can_mark_mixed_answer_partial(env, monkeypatch):
@@ -107,7 +107,8 @@ def test_model_inspection_needs_a_result_for_the_resolved_paper(env, monkeypatch
     corpus, app, client, first, second, a, b = env
     sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
     send(client, sid, 'Explain Beacon method')
-    capture_provider(monkeypatch, first, action='inspect')
+    send(client, sid, 'hey')
+    capture_provider(monkeypatch, first, action='inspect', target_index=1)
     turn = send(client, sid, 'and could you introduce Atlas to me?').json()
     assert turn['outcome'] == 'answer'
     assert turn['result']['trace']['requested_papers'] == [a]
@@ -205,10 +206,26 @@ def test_model_clarification_keeps_task_instead_of_its_retrieval_keywords(env, m
     corpus, app, client, first, second, a, b = env
     sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
     capture_provider(monkeypatch, first, action='clarify')
-    task = 'and assess whether that evaluation proves the design helps, then propose a better test'
+    task = 'Assess evaluation quality, propose a better experiment and explain why'
     assert send(client, sid, task).json()['outcome'] == 'clarify'
     pending = client.get(f'/api/sessions/{sid}').json()['context']['pending']
-    assert pending['query'] == task
+    assert pending['original_message'] == task
+    assert pending['query'] == 'retrieval design evidence'
     send(client, sid, 'Atlas')
     payload = json.loads([m for n, m in first.calls if n == 'Draft'][-1][-1]['content'])
-    assert payload['task']['resolved_question'] == task
+    assert payload['task']['request'] == task
+    assert payload['task']['resolved_question'] == 'retrieval design evidence'
+
+
+def test_invalid_source_decision_cannot_erase_original_pending_task(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    capture_provider(monkeypatch, first, invalid_ids=True)
+    task = 'and assess whether that evaluation establishes the contribution, then recommend an experiment and explain why'
+    assert send(client, sid, task).json()['outcome'] == 'clarify'
+    send(client, sid, 'Atlas')
+    payload = json.loads([m for n, m in first.calls if n == 'Draft'][-1][-1]['content'])
+    assert payload['task']['original_message'] == 'Atlas'
+    assert payload['task']['request'] == task
+    assert payload['task']['resolved_question'] == 'retrieval design evidence'
