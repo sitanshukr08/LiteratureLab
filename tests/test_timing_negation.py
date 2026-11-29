@@ -84,6 +84,9 @@ def test_misleading_negation_does_not_imply_supported_speed(text, unmeasured_tim
 @pytest.mark.parametrize('text', [
     'I recommend measuring retrieval latency to assess runtime.',
     'A useful next experiment would measure retrieval latency under identical conditions.',
+    'We propose benchmarking inference time under controlled conditions.',
+    'A future experiment could measure runtime.',
+    'I suggest measuring execution time to evaluate runtime.',
 ])
 def test_prospective_measurement_can_reach_support_review(text):
     quote = ('The experiment did not measure retrieval latency, and its accuracy result cannot establish '
@@ -104,6 +107,13 @@ def test_prospective_measurement_can_reach_support_review(text):
     'I recommend this method because its retrieval latency is lower.',
     'I propose measuring runtime to prove that it guarantees lower latency.',
     'I recommend measuring retrieval latency: it achieved 97 percent accuracy.',
+    'I recommend measuring retrieval latency because experiments demonstrate rapid execution.',
+    'I propose measuring retrieval latency because experiments found efficient execution.',
+    'I suggest measuring retrieval latency to confirm the experimentally demonstrated speedup.',
+    'Experiments confirmed efficient execution. I recommend measuring retrieval latency.',
+    'I recommend measuring retrieval latency. Experiments confirmed efficient execution.',
+    'I recommend measuring retrieval latency, guaranteeing improved execution.',
+    'A future experiment could measure runtime, building on demonstrated superior speed.',
 ])
 def test_prospective_wording_cannot_hide_empirical_timing_assertions(text, unmeasured_timing_sources):
     item = timing_claim(text, unmeasured_timing_sources)

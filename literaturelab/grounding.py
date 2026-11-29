@@ -67,6 +67,14 @@ def grounding_issue(text, refs, kind='reported'):
     timing = r'latency|runtime|\bspeed\b|\bfaster\b|\bslower\b|inference time'
     if re.search(timing, text, re.I) and re.search(
             r'not (?:\w+\s+){0,3}clear|uncertain|unknown|not measur|do not report', quotes, re.I):
+        quantity = r'(?:retrieval latency|runtime|inference time|execution time)'
+        proposal = kind == 'inference' and re.fullmatch(
+            r'(?:(?:i|we) (?:recommend|propose|suggest) (?:measuring|benchmarking) |'
+            r'(?:a|the) (?:useful )?(?:next |future )?experiment (?:would|could|should) (?:measure|benchmark) )' + quantity +
+            r'(?: to (?:assess|evaluate|characterise|characterize) ' + quantity + r')?'
+            r'(?: under (?:identical|controlled) conditions)?[.!]?', normalize(text), re.I)
+        if proposal:
+            return None
         for clause in re.split(r'[.;!?]|\b(?:but|yet|however|although|whereas|and|so)\b', text, flags=re.I):
             if not re.search(timing, clause, re.I):
                 continue
@@ -74,12 +82,6 @@ def grounding_issue(text, refs, kind='reported'):
                                 r'no (?:evidence|measurements?)|neither\b.{0,60}\bmeasur', clause, re.I)
             positive = re.search(r'\b(?:faster|slower|comparable|lower|higher|low|high)\b', clause, re.I)
             denied = re.search(r'(?:cannot|not) (?:establish|prove|show|demonstrate|imply)|no evidence', clause, re.I)
-            proposal = kind == 'inference' and re.search(
-                r'\b(?:recommend|propose|suggest)\s+(?:measuring|benchmarking|evaluating|testing)\b|'
-                r'\bexperiment\s+(?:would|could|should)\s+(?:measure|benchmark|evaluate|test)\b', clause, re.I)
-            assertion = re.search(r'\b(?:is|are|was|were|has|have|achieved|reported|proved|guarantee\w*|will)\b', clause, re.I)
-            if proposal and not assertion and not positive:
-                continue
             if not caution or (positive and not denied) or re.search(r'not (?:unknown|uncertain)', clause, re.I):
                 return 'The cited source expresses timing uncertainty; it cannot establish this positive performance claim.'
     return None
