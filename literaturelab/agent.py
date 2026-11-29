@@ -81,8 +81,10 @@ class ResearchAgent:
             if ids and not used <= set(ids):
                 continue
             if used - set(session['available_paper_ids']):
-                return {'outcome': 'clarify', 'result': {
-                    'claims': [], 'reply': 'The original supporting source was removed. Restore it before inspection.'}}
+                reply = ('The original supporting source was removed. Restore it before inspection.'
+                         if used - self._available()
+                         else 'The earlier source is outside this session selection. Select it again to inspect it.')
+                return {'outcome': 'clarify', 'result': {'claims': [], 'reply': reply}}
             cited_ids = {ref['id'] for claim in result['claims'] for ref in claim['evidence']}
             displayed = {'claims': result['claims'],
                          'evidence': [e for e in result['evidence'] if e['citation_id'] in cited_ids],
@@ -134,7 +136,7 @@ class ResearchAgent:
         result = self.engine._assemble_result(decision['query'], retrieval, chosen, draft, accepted,
                                                rejected, usage, attempts, turn['scope']['provider'],
                                                started, papers)
-        if len(ids) > 1 and re.search(r'\b(?:compar\w*|difference|which (?:\w+\s+){0,3}did better|better than|worse than)\b', decision['query'], re.I):
+        if len(ids) > 1 and re.search(r'\b(?:compar\w*|difference|which (?:\w+\s+){0,3}did better|better than|worse than)\b', (turn['message'] + ' ' + decision['query']), re.I):
             cited = {ref['paper_id'] for claim in accepted for ref in claim['evidence']}
             missing = set(ids) - cited
             if missing:

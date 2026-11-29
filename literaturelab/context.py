@@ -97,7 +97,7 @@ class ContextResolver:
         if outside:
             return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
                            pending=_pending(message, named, 'selection'))
-        unknown = re.search(r'\b(?:in|about|with)\s+([a-z][\w-]+)\b', normal)
+        unknown = re.search(r'\bin\s+([a-z][\w-]+)\b', normal)
         if unknown and not named and unknown[1] not in {
                 'this', 'that', 'the', 'a', 'my', 'its', 'both', 'these', 'those', 'section', 'english', 'detail', 'simpler', 'simple',
                 'plain', 'short', 'other', 'more', 'different', 'general', 'brief', 'context', 'words', 'terms'}:
@@ -172,6 +172,11 @@ class ContextResolver:
             return _result('clarify', reply='Which selected paper do you mean?',
                            pending=_pending(decision.query or message, scope, 'paper'))
         normal = normalize_question(message)
+        named = _mentioned(normal, papers) & scope
+        if named:
+            proposed |= named
+            if len(named) > 1 and re.search(r'\bcompar\w*\b', normal):
+                proposed = named
         if (len(retained) > 1 and not _mentioned(normal, papers)
                 and re.search(r'\b(?:compar\w*|which did better|difference)\b', normal)):
             proposed = retained

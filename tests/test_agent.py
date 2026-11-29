@@ -287,6 +287,8 @@ def test_lowercase_unknown_and_model_clarification_are_safe(env, monkeypatch):
     sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
     unknown = send(client, sid, 'what is the method in orion?').json()
     assert unknown['outcome'] == 'clarify' and not first.calls
+    about = send(client, sid, 'What does the paper say about limitations?').json()
+    assert about['outcome'] == 'answer'
     assert send(client, sid, 'How does this paper work?').json()['outcome'] == 'answer'
     original = first.complete
     def unsafe_clarification(messages, schema):
@@ -335,3 +337,32 @@ def test_inspection_revalidates_only_cited_sources_and_comparison_keeps_pair(env
     cited = {ref['paper_id'] for claim in follow['result']['claims'] for ref in claim['evidence']}
     assert {n['paper_id'] for n in inspected['result']['evidence']} == cited
     assert set(client.get(f'/api/sessions/{sid}').json()['context']['referent_paper_ids']) == {a, b}
+
+
+def test_explicit_named_comparison_cannot_be_narrowed_by_model(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    assert send(client, sid, 'hello').json()['outcome'] == 'social'
+    original = first.complete
+    def omit_beacon(messages, schema):
+        if schema.__name__ == 'Decision':
+            return {'action': 'research', 'query': 'Describe the method',
+                    'paper_ids': [a], 'clarification': ''}, {}
+        return original(messages, schema)
+    monkeypatch.setattr(first, 'complete', omit_beacon)
+    result = send(client, sid, 'Compare Atlas and Beacon methods').json()
+    assert result['result']['trace']['requested_papers'] == sorted([a, b])
+    assert result['outcome'] == 'partial'
+
+
+def test_inspection_distinguishes_deselection_from_deletion(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    assert send(client, sid, 'What is the Atlas method?').json()['outcome'] == 'answer'
+    assert client.patch(f'/api/sessions/{sid}', json={'paper_ids': [b]}).status_code == 200
+    calls = len(first.calls)
+    response = send(client, sid, 'show me that original evidence').json()
+    assert response['outcome'] == 'clarify'
+    assert 'Select it again' in response['result']['reply']
+    assert 'removed' not in response['result']['reply']
+    assert len(first.calls) == calls
