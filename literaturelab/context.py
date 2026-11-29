@@ -87,10 +87,15 @@ def _carry_query(session, retained, active, papers):
                 if t['status'] == 'completed' and t['outcome'] in {'answer', 'partial'}]
     if not previous:
         return None
-    query = previous[-1]['resolved_query'] or previous[-1]['message']
+    prior = previous[-1]
+    cited = {ref.get('paper_id') for claim in (prior.get('result') or {}).get('claims', [])
+             for ref in claim.get('evidence', [])}
+    if not cited or not cited <= set(session['available_paper_ids']):
+        return None
+    query = prior['resolved_query'] or prior['message']
     title = _title_list(active, papers)
     for paper in papers:
-        if paper['id'] in retained:
+        if paper['id'] in cited:
             for name in sorted(_names(paper), key=len, reverse=True):
                 query = re.sub(re.escape(name), title, query, flags=re.I)
     return query
@@ -146,6 +151,8 @@ class ContextResolver:
             query = _carry_query(session, retained, active, papers)
             if query:
                 return _result('research', query, active)
+            return _result('clarify', reply='What would you like to ask about ' + _title_list(active, papers) + '?',
+                           pending=_pending(message, active, 'paper'))
         if active:
             ids = active
         elif re.search(r'\b(?:compare|comparison|difference|which (?:paper|study))\b', normal):

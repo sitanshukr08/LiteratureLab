@@ -84,3 +84,26 @@ def test_comparison_history_excludes_unrelated_selected_paper(env):
     prompt = json.loads([messages for name, messages in first.calls if name == 'Decision'][-1][-1]['content'])
     assert all('Cedar method' not in item['content'] for item in prompt['history'])
     assert any('Atlas and Beacon' in item['content'] for item in prompt['history'])
+
+
+def test_query_carry_rejects_deselected_previous_paper(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [b]}).json()['id']
+    assert send(client, sid, 'What is the Beacon method?').json()['outcome'] == 'answer'
+    client.patch(f'/api/sessions/{sid}', json={'paper_ids': [a]})
+    calls_before = len(first.calls)
+    follow = send(client, sid, 'what about Atlas?').json()
+    assert follow['outcome'] == 'clarify'
+    assert not follow['resolved_query']
+    assert 'Atlas' in follow['result']['reply']
+    assert len(first.calls) == calls_before
+
+
+def test_query_carry_retargets_compatible_previous_paper(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    assert send(client, sid, 'What is the Beacon method?').json()['outcome'] == 'answer'
+    follow = send(client, sid, 'what about Atlas?').json()
+    assert follow['result']['trace']['requested_papers'] == [a]
+    assert 'Atlas' in follow['resolved_query']
+    assert 'Beacon' not in follow['resolved_query']
