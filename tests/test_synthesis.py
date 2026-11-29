@@ -81,7 +81,7 @@ def test_verifier_rejection_is_not_displayed_as_supported(tmp_path):
             quote = engine.corpus.search('tree', [paper['id']])['evidence'][0]['text'].split('.')[0]
             return {'claims':[{'text':'This has lower retrieval latency.', 'evidence':[{'id':'E1','quote':quote}]}],
                     'insufficient_evidence':False,'limitations':[]}, {'total_tokens':50}
-        return {'checks':[{'index':0,'supported':False,'reason':'No measured latency in evidence.'}]}, {'total_tokens':20}
+        return {'insufficient_evidence': False, 'checks':[{'index':0,'supported':False,'reason':'No measured latency in evidence.'}]}, {'total_tokens':20}
     engine.provider = SimpleNamespace(name='fake',model='fake-v1',complete=provider)
     result = engine.ask('tree', [paper['id']])
     assert not result['claims'] and result['insufficient_evidence']

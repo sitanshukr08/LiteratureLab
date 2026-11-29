@@ -41,7 +41,7 @@ class Adapter:
             return {'claims': claims, 'insufficient_evidence': not bool(claims), 'limitations': []}, {}
         if schema.__name__ == 'Review':
             claims = json.loads(messages[-1]['content'])['claims']
-            return {'checks': [{'index': i, 'supported': True,
+            return {'insufficient_evidence': False, 'checks': [{'index': i, 'supported': True,
                                 'classification': 'reported', 'reason': ''}
                                for i in range(len(claims))]}, {}
         raise AssertionError(schema.__name__)

@@ -64,11 +64,18 @@ def grounding_issue(text, refs, kind='reported'):
             and not re.search(r'\bretrieval (performance|quality|accuracy|recall)\b', quotes, re.I)
             and re.search(r'\baccuracy\b|\bF1\b|exact.match', quotes, re.I)):
         return 'The cited QA metric does not directly establish retrieval quality.'
-    if re.search(r'latency|runtime|\bspeed\b|\bfaster\b|\bslower\b|inference time', text, re.I):
-        uncertain_source = re.search(r'not (?:\w+\s+){0,3}clear|uncertain|unknown|not measured|do not report', quotes, re.I)
-        cautious_claim = re.search(r'unclear|unknown|uncertain|cannot|not establish|not report|no evidence|not measured', text, re.I)
-        if uncertain_source and not cautious_claim:
-            return 'The cited source expresses timing uncertainty; it cannot establish this positive performance claim.'
+    timing = r'latency|runtime|\bspeed\b|\bfaster\b|\bslower\b|inference time'
+    if re.search(timing, text, re.I) and re.search(
+            r'not (?:\w+\s+){0,3}clear|uncertain|unknown|not measur|do not report', quotes, re.I):
+        for clause in re.split(r'[.;!?]|\b(?:but|yet|however|although|whereas|and|so)\b', text, flags=re.I):
+            if not re.search(timing, clause, re.I):
+                continue
+            caution = re.search(r'unclear|unknown|uncertain|cannot|not (?:establish|prove|report|measur)|'
+                                r'no (?:evidence|measurements?)|neither\b.{0,60}\bmeasur', clause, re.I)
+            positive = re.search(r'\b(?:faster|slower|comparable|lower|higher|low|high)\b', clause, re.I)
+            denied = re.search(r'(?:cannot|not) (?:establish|prove|show|demonstrate|imply)|no evidence', clause, re.I)
+            if not caution or (positive and not denied) or re.search(r'not (?:unknown|uncertain)', clause, re.I):
+                return 'The cited source expresses timing uncertainty; it cannot establish this positive performance claim.'
     return None
 
 

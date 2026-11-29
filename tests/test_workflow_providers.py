@@ -28,7 +28,7 @@ class FakeProvider:
                                 'evidence': [{'id': source['id'], 'span': 0}]}],
                     'insufficient_evidence': False, 'limitations': []}, {'total_tokens': 30}
         claims = json.loads(messages[-1]['content'])['claims']
-        return {'checks': [{'index': c['index'], 'supported': True, 'classification': 'reported',
+        return {'insufficient_evidence': False, 'checks': [{'index': c['index'], 'supported': True, 'classification': 'reported',
                             'reason': 'Direct statement in cited source.'} for c in claims]}, {'total_tokens': 10}
 
 
@@ -129,7 +129,7 @@ def test_review_cannot_relabel_derived_number_as_directly_reported(tmp_path):
             return {'claims': [{'kind': 'inference', 'text': 'The gain is 20.3 percentage points.',
                                 'evidence': [{'id': first['id'], 'span': 0}]}],
                     'insufficient_evidence': False, 'limitations': []}, {}
-        return {'checks': [{'index': 0, 'supported': True, 'classification': 'reported',
+        return {'insufficient_evidence': False, 'checks': [{'index': 0, 'supported': True, 'classification': 'reported',
                             'reason': 'Claim supported.'}]}, {}
     provider.complete = complete
     engine.provider = provider
