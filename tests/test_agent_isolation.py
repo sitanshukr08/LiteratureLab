@@ -340,3 +340,16 @@ def test_unknown_source_cannot_erase_unavailable_intended_reference(env):
     assert send(client, sid, 'Explain Orion paper').json()['outcome'] == 'clarify'
     assert send(client, sid, 'What about the limitations?').json()['outcome'] == 'clarify'
     assert len(first.calls) == calls
+
+
+def test_ambiguous_alias_is_not_a_valid_replacement_for_unavailable_source(env):
+    corpus, app, client, first, second, a, b = env
+    c = corpus.ingest(pdf_bytes('Cedar Paper'), 'cedar.pdf', aliases=['Shared'])['id']
+    d = corpus.ingest(pdf_bytes('Delta Paper'), 'delta.pdf', aliases=['Shared'])['id']
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b, c, d]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    corpus.delete(a)
+    calls = len(first.calls)
+    assert send(client, sid, 'Explain Shared method').json()['outcome'] == 'clarify'
+    assert send(client, sid, 'What about the limitations?').json()['outcome'] == 'clarify'
+    assert len(first.calls) == calls

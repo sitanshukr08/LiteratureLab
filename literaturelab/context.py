@@ -180,7 +180,7 @@ class ContextResolver:
             lost |= set(previous.get('candidate_paper_ids', [])) - scope
         singular = bool(re.search(r'\b(?:it|its|(?:this|that) paper)\b', normal))
         contextual_reference = singular or bool(re.search(r'\b(?:that|they|their|again)\b', normal))
-        if not active and lost:
+        if lost and (not active or _ambiguous_names(normal, papers, scope)):
             return _result('clarify', reply='The earlier source was removed or is unavailable. Restore it or name another selected paper.',
                            pending=_pending(message, lost, 'unavailable'))
         ambiguous = _ambiguous_names(normal, papers, scope)
