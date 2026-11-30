@@ -10,3 +10,5 @@
 8. Benchmark dense, hybrid and adaptive retrieval on the same questions and ceiling. Report measured times even when the proposed method is slower; paper identity coverage is not semantic relevance.
 9. Keep complete development outcomes and identify revised versions/cache hits. Do not cherry-pick one successful answer and present it as repeated-run accuracy.
 10. Scope is a single local user with text-based PDFs. OCR, image/table reasoning, multi-user access and hosted deployment need separate work and validation.
+
+11. Production Python total is at most 2,320 physical lines (Stage 3B.5 lead authorisation). Retain the existing 300-line production file cap, 80-line Python function/method AST cap and all test/script/frontend limits in AGENTS.md and scripts/check_loc.py. No new production exceptions or artificial line packing.

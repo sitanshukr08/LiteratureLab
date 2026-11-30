@@ -75,3 +75,8 @@ def bounded_history_window(turns: list[dict], max_messages: int = MAX_HISTORY_ME
         window.append((msg, turn))
         words += count
     return [msg for msg, turn in reversed(window) if turn_filter is None or turn_filter(turn)]
+
+
+def _title_list(ids, papers):
+    titles = [p['title'] for p in papers if p['id'] in ids]
+    return ', '.join(titles[:5])

@@ -57,10 +57,12 @@ def test_grandfathering_allows_exact_baseline_and_blocks_growth(tmp_path):
 
 def test_total_production_python_budget_and_syntax_error(tmp_path):
     for i in range(8):
-        write_lines(tmp_path / f'literaturelab/m{i}.py', 280)
-    # 8 * 280 = 2240 > 2200
+        write_lines(tmp_path / f'literaturelab/m{i}.py', 290)
+    # Eight files of 290 lines meet the approved 2320-line total exactly.
+    assert check_loc.check_repo(tmp_path, file_exceptions={}, func_exceptions={})['violations'] == []
+    write_lines(tmp_path / 'literaturelab/m0.py', 291)
     over = check_loc.check_repo(tmp_path, file_exceptions={}, func_exceptions={})
-    assert any('2200' in v for v in over['violations'])
+    assert any('2320' in v for v in over['violations'])
 
     (tmp_path / 'literaturelab').mkdir(parents=True, exist_ok=True)
     for f in (tmp_path / 'literaturelab').glob('*.py'):

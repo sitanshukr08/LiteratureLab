@@ -24,7 +24,7 @@ def test_reference_indexes_and_review_booleans_are_strict():
     with pytest.raises(ValidationError):
         Reference(id='E1', span=-1)
     with pytest.raises(ValidationError):
-        Review(checks=[{'index': 0, 'supported': 'false', 'classification': 'reported', 'reason': 'No.'}])
+        Review(insufficient_evidence=False, checks=[{'index': 0, 'supported': 'false', 'classification': 'reported', 'reason': 'No.'}])
 
 
 def test_negative_number_cannot_be_turned_positive():
@@ -110,7 +110,7 @@ def test_reviewer_sees_cited_spans_only_and_no_unverified_limitations_escape(tmp
                     'insufficient_evidence': False, 'limitations': ['It cures every disease.']}, {}
         payload = json.loads(messages[1]['content'])
         assert 'unrelated deployment advice' not in json.dumps(payload)
-        return {'checks': [{'index': 0, 'supported': True, 'classification': 'reported', 'reason': 'Direct evidence.'}]}, {}
+        return {'insufficient_evidence': False, 'checks': [{'index': 0, 'supported': True, 'classification': 'reported', 'reason': 'Direct evidence.'}]}, {}
     engine = Synthesis(corpus)
     engine.provider = SimpleNamespace(name='fake', model='fake-v1', complete=complete)
     result = engine.ask('whats the accuracy')
@@ -128,7 +128,7 @@ def test_claim_with_uncited_second_sentence_is_withheld(tmp_path):
         if schema.__name__ == 'Draft':
             return {'claims': [{'kind': 'reported', 'text': 'Accuracy is 82.6 percent. This also proves deployment is safe.',
                                 'evidence': [{'id': 'E1', 'span': 0}]}], 'insufficient_evidence': False, 'limitations': []}, {}
-        return {'checks': [{'index': 0, 'supported': False, 'classification': 'unsupported',
+        return {'insufficient_evidence': False, 'checks': [{'index': 0, 'supported': False, 'classification': 'unsupported',
                             'reason': 'Safety claim is absent from the cited passage.'}]}, {}
     engine = Synthesis(corpus)
     engine.provider = SimpleNamespace(name='fake', model='fake-v1', complete=complete)

@@ -41,7 +41,7 @@ class Adapter:
             return {'claims': claims, 'insufficient_evidence': not bool(claims), 'limitations': []}, {}
         if schema.__name__ == 'Review':
             claims = json.loads(messages[-1]['content'])['claims']
-            return {'checks': [{'index': i, 'supported': True,
+            return {'insufficient_evidence': False, 'checks': [{'index': i, 'supported': True,
                                 'classification': 'reported', 'reason': ''}
                                for i in range(len(claims))]}, {}
         raise AssertionError(schema.__name__)
@@ -217,7 +217,7 @@ def test_interpretation_fallback_restarts_and_model_cannot_widen_scope(env, monk
         second.calls.append((schema.__name__, messages))
         if schema.__name__ == 'Decision':
             return {'action': 'research', 'query': 'Compare the papers', 'paper_ids': [b],
-                    'clarification': ''}, {}
+                    'clarification': '', 'source_name': ''}, {}
         return Adapter.complete(second, messages, schema)
     monkeypatch.setattr(second, 'complete', out_of_scope)
     session = client.post('/api/sessions', json={'paper_ids': [a], 'provider': 'groq'}).json()['id']
@@ -296,7 +296,7 @@ def test_lowercase_unknown_and_model_clarification_are_safe(env, monkeypatch):
     def unsafe_clarification(messages, schema):
         if schema.__name__ == 'Decision':
             return {'action': 'clarify', 'query': 'the method', 'paper_ids': [a],
-                    'clarification': 'Atlas achieved 99 percent accuracy; which result?'}, {}
+                    'clarification': 'Atlas achieved 99 percent accuracy; which result?', 'source_name': ''}, {}
         return original(messages, schema)
     monkeypatch.setattr(first, 'complete', unsafe_clarification)
     clarified = send(client, sid, 'and what about that?').json()
@@ -327,7 +327,7 @@ def test_inspection_revalidates_only_cited_sources_and_comparison_keeps_pair(env
     def narrow_comparison(messages, schema):
         if schema.__name__ == 'Decision':
             return {'action': 'research', 'query': 'Which method did better?',
-                    'paper_ids': [a], 'clarification': ''}, {}
+                    'paper_ids': [a], 'clarification': '', 'source_name': ''}, {}
         return original(messages, schema)
     monkeypatch.setattr(first, 'complete', narrow_comparison)
     follow = send(client, sid, 'which did better?').json()
@@ -349,7 +349,7 @@ def test_explicit_named_comparison_cannot_be_narrowed_by_model(env, monkeypatch)
     def suppress_research(messages, schema):
         if schema.__name__ == 'Decision':
             return {'action': 'social', 'query': '', 'paper_ids': [],
-                    'clarification': ''}, {}
+                    'clarification': '', 'source_name': ''}, {}
         return original(messages, schema)
     monkeypatch.setattr(first, 'complete', suppress_research)
     result = send(client, sid, 'Compare Atlas and Beacon methods').json()
@@ -379,7 +379,7 @@ def test_explicit_single_paper_stays_single_after_model_interpretation(env, monk
     def wrong_selected_paper(messages, schema):
         if schema.__name__ == 'Decision':
             return {'action': 'research', 'query': 'Explain Atlas',
-                    'paper_ids': [b], 'clarification': ''}, {}
+                    'paper_ids': [b], 'clarification': '', 'source_name': ''}, {}
         return original(messages, schema)
     monkeypatch.setattr(first, 'complete', wrong_selected_paper)
     answer = send(client, sid, 'and what about Atlas?').json()

@@ -72,7 +72,8 @@ class ResearchAgent:
                 return False
         claims = result.get('claims', [])
         checked, rejected = validate_claims(claims, evidence) if claims else ([], [])
-        return bool(claims) and len(checked) == len(claims) and not rejected
+        return (bool(claims) and all(c.get('kind', 'reported') in {'reported', 'inference'} for c in claims)
+                and len(checked) == len(claims) and not rejected)
 
     def _inspect(self, session, ids):
         prior = [t for t in session['turns'][-5:-1] if t['status'] == 'completed'
@@ -139,11 +140,14 @@ class ResearchAgent:
         if any(node['paper_id'] not in ids for node in retrieval['evidence']):
             raise InputError('Contextual source scope is unavailable.')
         draft, accepted, rejected, usage = self.engine._generate_and_review(
-            chosen, decision['query'], retrieval['evidence'])
+            chosen, decision['query'], retrieval['evidence'],
+            task={'original_message': turn['message'], 'resolved_question': decision['query'],
+                  'request': decision.get('task', decision['query'])})
         attempts.append({'provider': chosen.name, 'model': chosen.model, 'outcome': 'completed'})
         result = self.engine._assemble_result(decision['query'], retrieval, chosen, draft, accepted,
                                                rejected, usage, attempts, turn['scope']['provider'],
                                                started, papers)
+        result['task'] = decision.get('task', decision['query'])
         if len(ids) > 1 and re.search(r'\b(?:compar\w*|difference|which (?:\w+\s+){0,3}did better|better than|worse than)\b', (turn['message'] + ' ' + decision['query']), re.I):
             cited = {ref['paper_id'] for claim in accepted for ref in claim['evidence']}
             missing = set(ids) - cited
