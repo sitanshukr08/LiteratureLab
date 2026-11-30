@@ -1,7 +1,69 @@
 """Source-span extraction, page provenance, and claim grounding checks."""
 import re
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .common import normalize
+
+
+class Setting(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    parameter: Literal['collection_size', 'question_count', 'evidence_words']
+    unit: Literal['documents', 'questions', 'words']
+    values: list[Annotated[int, Field(ge=1, le=1_000_000)]] = Field(min_length=1, max_length=3)
+
+
+class Proposal(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    operation: Literal['measure', 'compare', 'ablate']
+    measurement: Literal['retrieval_latency', 'answer_accuracy']
+    components: list[Literal['semantic', 'keyword', 'section']] = Field(max_length=3)
+    settings: list[Setting] = Field(max_length=3)
+
+    @model_validator(mode='after')
+    def consistent(self):
+        units = {'collection_size': 'documents', 'question_count': 'questions', 'evidence_words': 'words'}
+        if (len({s.parameter for s in self.settings}) != len(self.settings) or
+                any(s.unit != units[s.parameter] or len(set(s.values)) != len(s.values) for s in self.settings)):
+            raise ValueError('Invalid or duplicate experimental settings.')
+        if len(set(self.components)) != len(self.components) or bool(self.components) != (self.operation == 'ablate'):
+            raise ValueError('Components belong only to an ablation.')
+        varying = sum(len(s.values) > 1 for s in self.settings)
+        if (self.operation == 'ablate' and (len(self.components) < 2 or varying) or
+                self.operation == 'compare' and varying != 1):
+            raise ValueError('Compare one varying input or ablate at least two components with fixed inputs.')
+        return self
+
+
+def render_proposal(plan, basis):
+    quantity = plan.measurement.replace('_', ' ')
+    operation = {'measure': 'measure', 'compare': 'compare', 'ablate': 'compare component variants of'}[plan.operation]
+    parts = [f'Proposed, untested experiment: {operation} {quantity}.']
+    if plan.components:
+        parts.append('Ablate the selected components: ' + ', '.join(plan.components) + '.')
+    for setting in plan.settings:
+        parts.append(f'Candidate {setting.parameter.replace("_", " ")}: ' +
+                     ', '.join(str(v) for v in setting.values) + ' ' + setting.unit + '.')
+    parts.append('Hold other evaluation conditions constant; investigate differences without assuming an improvement.')
+    return ' '.join(parts) + ' Motivation: ' + basis
+
+
+def scientific_basis(claim):
+    kind, role = claim.get('kind', 'reported'), claim.get('role')
+    if kind == 'proposal' or role == 'proposal':
+        plan = Proposal.model_validate(claim.get('proposal'))
+        basis = claim.get('text') if kind == 'proposal' else claim.get('basis')
+        if not isinstance(basis, str) or not basis.strip():
+            raise ValueError('Proposal needs a cited factual basis.')
+        if kind != 'proposal' and (kind != 'inference' or claim.get('text') != render_proposal(plan, basis)):
+            raise ValueError('Canonical proposal text or role was altered.')
+        return basis, plan
+    if (claim.get('text', '').startswith('Proposed, untested experiment:') or
+            kind not in {'reported', 'inference'} or claim.get('proposal') is not None or 'basis' in claim or
+            role not in {None, 'reported' if kind == 'reported' else 'analysis'}):
+        raise ValueError('Invalid scientific role or proposal metadata.')
+    return claim.get('text', ''), None
 
 
 def source_spans(text):
@@ -114,6 +176,11 @@ def validate_claims(claims, evidence):
     by_id = {node['citation_id']: node for node in evidence}
     accepted, rejected = [], []
     for claim in claims[:10]:
+        try:
+            basis, plan = scientific_basis(claim)
+        except (ValueError, TypeError):
+            rejected.append({'text': claim.get('text', ''), 'reason': 'Invalid canonical proposal metadata.'})
+            continue
         refs, reason = [], None
         if not claim.get('text', '').strip() or len(claim['text']) > 1600 or not claim.get('evidence'):
             reason = 'Claim lacks text or supporting references.'
@@ -141,9 +208,34 @@ def validate_claims(claims, evidence):
                 refs.append({'id': ref['id'], 'quote': quote, 'node_id': source['id'], 'paper_id': source['paper_id'],
                              'title': source['title'], 'section': source['section'], 'pages': quote_pages})
         if not reason:
-            reason = grounding_issue(claim['text'], refs, claim.get('kind', 'reported'))
+            reason = grounding_issue(basis, refs, 'reported' if plan else claim.get('kind', 'reported'))
         if reason:
             rejected.append({'text': claim.get('text', ''), 'reason': reason, 'evidence': claim.get('evidence', [])})
         else:
-            accepted.append({'kind': claim.get('kind', 'reported'), 'text': claim['text'].strip(), 'evidence': refs})
+            item = {'kind': 'inference' if plan else claim.get('kind', 'reported'),
+                    'role': 'proposal' if plan else 'reported' if claim.get('kind', 'reported') == 'reported' else 'analysis',
+                    'text': render_proposal(plan, basis) if plan else claim['text'].strip(), 'evidence': refs}
+            if plan:
+                item.update(basis=basis, proposal=plan.model_dump())
+            accepted.append(item)
     return accepted, rejected
+
+
+def apply_review(accepted, verdicts, evidence):
+    checks = {}
+    for check in verdicts:
+        checks.setdefault(check['index'], []).append(check)
+    retained, rejected = [], []
+    for index, c in enumerate(accepted):
+        verdicts = checks.get(index, [])
+        verdict = verdicts[0] if len(verdicts) == 1 else {}
+        classification = verdict.get('classification')
+        proposal = c.get('role') == 'proposal'
+        if verdict.get('supported') is True and (classification == 'proposal' if proposal else classification in {'reported', 'inference'}):
+            role = 'proposal' if proposal else 'reported' if classification == 'reported' else 'analysis'
+            checked, invalid = validate_claims([dict(c, kind='inference' if proposal else classification, role=role)], evidence)
+            retained.extend(dict(item, support_status='cited-span-reviewed') for item in checked)
+            rejected.extend(invalid)
+        else:
+            rejected.append({'text': c['text'], 'reason': verdict.get('reason', 'Missing or duplicate support review.')})
+    return retained, rejected

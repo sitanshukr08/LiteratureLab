@@ -10,6 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from .core import InputError
 from .grounding import (  # noqa: F401
+    Proposal,
+    apply_review,
     expand_references,
     grounding_issue,
     locate_quote_pages,
@@ -19,8 +21,8 @@ from .grounding import (  # noqa: F401
 )
 from .providers import Groq, Gemini, ProviderError, ProviderRouter  # noqa: F401
 
-PROMPT_VERSION = 'v11-contextual-task-review'
-GUARD_VERSION = 'v5-prospective-timing-measurement'
+PROMPT_VERSION = 'v12-structured-scientific-roles'
+GUARD_VERSION = 'v6-canonical-proposals'
 
 
 class StrictModel(BaseModel):
@@ -33,7 +35,8 @@ class Reference(StrictModel):
 
 
 class Claim(StrictModel):
-    kind: Literal['reported', 'inference']
+    kind: Literal['reported', 'inference', 'proposal']
+    proposal: Proposal | None
     text: str = Field(min_length=1, max_length=1000)
     evidence: list[Reference] = Field(min_length=1, max_length=8)
 
@@ -47,7 +50,7 @@ class Draft(StrictModel):
 class Check(StrictModel):
     index: int = Field(ge=0, le=7)
     supported: bool
-    classification: Literal['reported', 'inference', 'unsupported']
+    classification: Literal['reported', 'inference', 'proposal', 'unsupported']
     reason: str = Field(max_length=400)
 
 
@@ -147,18 +150,26 @@ class Synthesis:
             'Every factual clause must be supported by its cited source ID and zero-based span indexes. '
             'Use the explicit integer span value printed beside each passage, not a character offset, node ID, PDF page or word count. '
             'Select every adjacent span needed to retain conditions, negation, units, dataset and qualifications. '
-            'Use kind=reported only for direct findings; kind=inference for justified deductions, assessments and proposals. '
+            'Use kind=reported for direct findings, inference for grounded analysis and qualified assessments, and proposal for untested plans. '
+            'For ordinary claims set proposal=null. For proposals text is ONLY the cited factual motivation; put experimental '
+            'operation, measurement, components and candidate settings in proposal. Components semantic/keyword/section must '
+            'be motivated by the cited method. measure has no components; compare varies one setting; ablate compares at least '
+            'two components with fixed settings. Candidate inputs are untested, not feasible or optimal by assertion. '
             'Reasoned praise or criticism needs cited rationale. A recommendation is an explicitly untested proposal: cite its '
             'method, limitation or result rationale, explain why it would investigate the question, never guarantee an improvement. '
             'Never invent measurements, findings, authors or citations. Different datasets, baselines, q thresholds and '
             'metrics cannot establish a fair performance ranking. Higher QA accuracy is not proof of faster retrieval. '
-            'Assess user premises independently: correct a false number with the cited actual value; never endorse invented values. '
+            'Assess user premises independently: state the documented value and conditions directly. Do not repeat an unsupported '
+            'user-supplied number inside a scientific claim, even to negate it. Never endorse invented values. '
             'For a requested difference, cite both compatible results, calculate it as inference and distinguish percentage-point '
             'difference from relative improvement. Preserve dataset, metric and evaluation-setting compatibility. '
             'Say insufficient_evidence=true for unsupported questions '
             'or unanswered parts, including a requested measurement known to be unmeasured. A yes/no question about whether it was '
             'measured can be fully answered. Answer supported parts. A retrieval miss does not prove the full paper '
             'omits the information. Do not generalize a small set of experiments into a universal result. '
+            'Absence of reporting is not absence of an experiment. Preserve hardware/population scope and uncertainty. '
+            'A support limitation does not establish guaranteed runtime behaviour; an assessment is not a reported finding. '
+            'Association is not causation. Split mixed assertions into atomic claims. '
             'Put ALL scientific statements inside cited claims, never inside limitations. Limitations may only '
             'describe the missing evidence needed to answer the question. Keep claims concise and independently checkable.')
         draft, generation_usage = provider.complete([{'role': 'system', 'content': system},
@@ -168,7 +179,7 @@ class Synthesis:
         if accepted:
             # Give the reviewer ONLY the exact spans attached to each claim. An uncited passage
             # elsewhere in a retrieved node must not rescue an unsupported citation.
-            review_claims = [{'index': i, 'kind': c['kind'], 'text': c['text'], 'citations': c['evidence']}
+            review_claims = [dict(c, index=i, citations=c['evidence'])
                              for i, c in enumerate(accepted)]
             review, review_usage = provider.complete([
                 {'role': 'system', 'content': (
@@ -183,7 +194,13 @@ class Synthesis:
                     'logical deductions and reasoned assessments. An explicitly untested proposal may cite the existing method or limitation '
                     'as its rationale; it need not already have been performed. Reject a proposal presented as a reported experiment, '
                     'new empirical outcome, causal assertion or guaranteed improvement. '
-                    'Classify each as reported, inference or unsupported; use unsupported for any unjustified '
+                    'Compare subject, predicate, scope, conditions, uncertainty and epistemic role explicitly in your reason. '
+                    'No performance report does not mean no testing; narrow hardware is not all hardware; support limitations '
+                    'do not guarantee failure behaviour. Superlatives need evidence or a qualified analysis rationale. '
+                    'For role=proposal audit the cited basis normally, then relevance and scientific reasonableness of the '
+                    'canonical untested plan and controls. Candidate settings are not claimed measurements. Do not require '
+                    'the paper to have performed the proposal; do not accept empirical assertions hidden in its motivation. '
+                    'Classify each as reported, inference, proposal or unsupported; use unsupported for any unjustified '
                     'statement. Reject incomparable metric/dataset rankings, false universal claims and invented '
                     'hardware latency. A quote existing does not prove entailment. A citation must establish the '
                     'actual assertion, not just name its topic. Explain rejections briefly. Set insufficient_evidence=true if supported '
@@ -191,18 +208,6 @@ class Synthesis:
                     'a fully supported yes/no answer incomplete merely because it establishes a negative finding.')},
                 {'role': 'user', 'content': json.dumps({'question': question, 'task': task, 'claims': review_claims})}], Review)
             draft['insufficient_evidence'] |= review['insufficient_evidence']
-            checks = {}
-            for check in review['checks']:
-                checks.setdefault(check['index'], []).append(check)
-            retained = []
-            for index, c in enumerate(accepted):
-                verdicts = checks.get(index, [])
-                verdict = verdicts[0] if len(verdicts) == 1 else {}
-                if verdict.get('supported') is True and verdict.get('classification') in {'reported', 'inference'}:
-                    checked, invalid = validate_claims([dict(c, kind=verdict['classification'])], evidence)
-                    retained.extend(dict(item, support_status='cited-span-reviewed') for item in checked)
-                    rejected.extend(invalid)
-                else:
-                    rejected.append({'text': c['text'], 'reason': verdict.get('reason', 'Missing or duplicate support review.')})
-            accepted = retained
+            accepted, review_rejected = apply_review(accepted, review['checks'], evidence)
+            rejected.extend(review_rejected)
         return draft, accepted, rejected, {'generation': generation_usage, 'review': review_usage}

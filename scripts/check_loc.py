@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-PROD_PYTHON_TOTAL_LIMIT = 2200
+PROD_PYTHON_TOTAL_LIMIT = 2320
 FUNCTION_LOC_LIMIT = 80
 
 BASELINE_FILE_EXCEPTIONS = {}

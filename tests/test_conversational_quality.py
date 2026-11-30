@@ -15,7 +15,7 @@ def capture_provider(monkeypatch, provider, *, action='research', incomplete=Fal
             provider.calls.append(('Decision', messages))
             payload = json.loads(messages[-1]['content'])
             return {'action': action, 'query': 'retrieval design evidence',
-                    'paper_ids': ['outside'] if invalid_ids else [payload['selected_papers'][target_index]['id']], 'clarification': ''}, {}
+                    'paper_ids': ['outside'] if invalid_ids else [payload['selected_papers'][target_index]['id']], 'clarification': '', 'source_name': ''}, {}
         value, usage = original(messages, schema)
         if schema.__name__ == 'Review':
             value['insufficient_evidence'] = incomplete

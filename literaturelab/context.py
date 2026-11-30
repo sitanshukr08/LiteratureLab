@@ -11,10 +11,10 @@ from .retrieval import normalize_question
 class Decision(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     action: Literal['research', 'inspect', 'clarify', 'social', 'redirect']
-    query: str = Field(default='', max_length=1200)
-    paper_ids: list[str] = Field(default_factory=list, max_length=30)
-    clarification: str = Field(default='', max_length=240)
-    source_name: str = Field(default='', max_length=120)
+    query: str = Field(max_length=1200)
+    paper_ids: list[str] = Field(max_length=30)
+    clarification: str = Field(max_length=240)
+    source_name: str = Field(max_length=120)
 
 
 def _names(paper):
@@ -113,24 +113,26 @@ def _possible_source_phrase(normal):
 
 
 def _carry_query(session, retained, active, papers):
-    previous = [t for t in session.get('turns', [])[-5:-1]
-                if t['status'] == 'completed' and t['outcome'] in {'answer', 'partial'}]
-    if not previous:
+    prior = next((t for t in reversed(session.get('turns', [])[-5:-1])
+                  if t['status'] == 'completed' and t['outcome'] in {'answer', 'partial'}), None)
+    if prior is None:
         return None
-    prior = previous[-1]
     cited = {ref.get('paper_id') for claim in (prior.get('result') or {}).get('claims', [])
              for ref in claim.get('evidence', [])}
     if not cited or not cited <= set(session['available_paper_ids']):
         return None
     query = prior['resolved_query'] or prior['message']
-    if len(cited) != 1 or len(_mentioned(normalize_question(query), papers)) > 1:
+    task = (prior.get('result') or {}).get('task') or prior['message']
+    if (len(cited) != 1 or len(_mentioned(normalize_question(query), papers)) > 1 or
+            (not (prior.get('result') or {}).get('task') and not _mentioned(normalize_question(task), papers))):
         return None
     title = _title_list(active, papers)
     for paper in papers:
         if paper['id'] in cited:
             for name in sorted(_names(paper), key=len, reverse=True):
                 query = re.sub(re.escape(name), title, query, flags=re.I)
-    return query
+                task = re.sub(re.escape(name), title, task, flags=re.I)
+    return query, task
 
 
 def _continue_pending(normal, message, session, papers, scope, active):
@@ -207,12 +209,11 @@ class ContextResolver:
                 r'\bcompar\w*\b', normal):
             return _result('clarify', reply='Which selected paper or earlier result do you mean?',
                            pending=_pending(message, scope, 'paper'))
-        if active and (re.search(r'\b(?:sorry|i meant|rather|instead)\b', normal)
-                       or (normal.startswith('what about ') or normal.startswith('and what about '))
-                       and _short_paper_reply(normal.split('what about ', 1)[-1], active, papers)):
+        correction = re.fullmatch(r'(?:sorry(?: i meant)?|i meant|rather|instead|(?:and )?what about) (.+)', normal)
+        if active and correction and _short_paper_reply(correction[1], active, papers):
             query = _carry_query(session, retained, active, papers)
             if query:
-                return _result('research', query, active)
+                return _result('research', query[0], active, task=query[1])
             return _result('clarify', reply='What would you like to ask about ' + _title_list(active, papers) + '?',
                            pending=_pending(message, active, 'paper'))
         if active:

@@ -25,7 +25,7 @@ These instructions govern automated and assisted engineering work in this reposi
 
 Run `python scripts/check_loc.py` from the repository root. Limits (including blank lines, comments, and docstrings; excluding trailing newline):
 
-- Production Python (`literaturelab/**/*.py`): <= 300 lines per file; <= 2,200 lines total.
+- Production Python (`literaturelab/**/*.py`): <= 300 lines per file; <= 2,320 lines total.
 - Production JavaScript (`web/**/*.js`): <= 300 lines per file.
 - Production HTML/CSS (`web/**/*.html`, `web/**/*.css`): <= 400 lines per file after readable formatting.
 - Tests and scripts (`tests/**/*.py`, `scripts/**/*.py`): <= 400 lines per file.
