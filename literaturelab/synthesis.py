@@ -21,7 +21,7 @@ from .grounding import (  # noqa: F401
 )
 from .providers import Groq, Gemini, ProviderError, ProviderRouter  # noqa: F401
 
-PROMPT_VERSION = 'v12-structured-scientific-roles'
+PROMPT_VERSION = 'v13-qualified-pipeline-claims'
 GUARD_VERSION = 'v6-canonical-proposals'
 
 
@@ -169,7 +169,7 @@ class Synthesis:
             'omits the information. Do not generalize a small set of experiments into a universal result. '
             'Absence of reporting is not absence of an experiment. Preserve hardware/population scope and uncertainty. '
             'A support limitation does not establish guaranteed runtime behaviour; an assessment is not a reported finding. '
-            'Association is not causation. Split mixed assertions into atomic claims. '
+            'Association is not causation. Keep each pipeline component, its hardware conditions and qualifications in a separate atomic claim. '
             'Put ALL scientific statements inside cited claims, never inside limitations. Limitations may only '
             'describe the missing evidence needed to answer the question. Keep claims concise and independently checkable.')
         draft, generation_usage = provider.complete([{'role': 'system', 'content': system},

@@ -253,3 +253,28 @@ def test_explaining_observed_results_is_not_previous_answer_inspection(env, monk
     assert result['outcome'] == 'answer'
     assert result['result']['trace']['requested_papers'] == [a]
     assert [name for name, _ in first.calls][-2:] == ['Draft', 'Review']
+
+
+def test_methodology_followup_cannot_become_inspection_of_an_existing_answer(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    assert send(client, sid, 'Explain Atlas method').json()['outcome'] == 'answer'
+    capture_provider(monkeypatch, first, action='inspect')
+    message = 'How does its retrieval part work, and how does the generator use the retrieved text?'
+    turn = send(client, sid, message).json()
+    assert turn['outcome'] == 'answer'
+    assert turn['result']['trace']['requested_papers'] == [a]
+    assert [name for name, _ in first.calls][-3:] == ['Decision', 'Draft', 'Review']
+    payload = json.loads([m for name, m in first.calls if name == 'Draft'][-1][-1]['content'])
+    assert payload['task']['request'] == message
+
+
+def test_explicit_source_inspection_still_reuses_validated_evidence_without_model_calls(env, monkeypatch):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a]}).json()['id']
+    previous = send(client, sid, 'Explain Atlas method').json()
+    capture_provider(monkeypatch, first, action='research')
+    before = len(first.calls)
+    turn = send(client, sid, 'Show me the original source supporting that earlier explanation.').json()
+    assert turn['outcome'] == 'inspect' and len(first.calls) == before
+    assert turn['result']['claims'] == previous['result']['claims']

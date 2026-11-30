@@ -290,11 +290,5 @@ class ContextResolver:
         if decision.action == 'research' and not decision.query.strip():
             return _result('clarify', reply='What would you like to ask about that paper?',
                            pending=_pending(message, proposed, 'paper'))
-        operation = re.search(r'\b(?:explain|introduc|compar|assess|evaluat|recommend|simplif|summari[sz])\w*\b', normal)
-        if decision.action == 'inspect' and not any(
-                t['status'] == 'completed' and (t.get('result') or {}).get('claims') and
-                {r['paper_id'] for c in t['result']['claims'] for r in c['evidence']} <= proposed
-                for t in session.get('turns', [])[-5:-1]):
-            return _result('research', message, proposed) if operation and len(proposed) == 1 else _result(
-                'clarify', reply='Which selected paper or earlier answer do you mean?')
-        return _result(decision.action, decision.query or message, proposed, task=message)
+        # Only the explicit source-inspection route may reuse an earlier answer.
+        return _result('research', decision.query or message, proposed, task=message)
