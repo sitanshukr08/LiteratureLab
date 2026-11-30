@@ -240,6 +240,7 @@ def test_canonical_rendering_and_required_metadata_cannot_be_tampered(change):
     accepted, rejected = validate_claims([proposal_claim()], [SOURCE])
     assert accepted and not rejected
     canonical = accepted[0]
+    assert canonical['kind'] == 'inference' and 'basis' in canonical and 'proposal' in canonical
     if change == 'text':
         canonical['text'] += ' The experiment achieved 1000 percent accuracy.'
     elif change == 'basis':
@@ -361,3 +362,32 @@ def test_public_canonical_proposal_cannot_be_reinterpreted_as_an_internal_draft(
         canonical.pop(key)
     accepted, rejected = validate_claims([canonical], [SOURCE])
     assert not accepted and rejected
+
+
+def test_expanded_source_correction_clarifies_before_exceeding_task_bounds(env):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    request = 'Explain Atlas method. ' + 'Atlas ' * 150
+    assert len(request) < 1200
+    assert send(client, sid, request).json()['outcome'] == 'answer'
+    before = len(first.calls)
+    assert send(client, sid, 'Sorry, I meant Beacon.').json()['outcome'] == 'clarify'
+    assert len(first.calls) == before
+
+
+@pytest.mark.parametrize('message,expected', [('Sorry, I meant Atlas.', 'clarify'), ('Atlas', 'clarify'),
+                                              ('Assess Atlas method and recommend a test.', 'research')])
+def test_legacy_task_recovery_preserves_only_a_known_semantic_request(env, message, expected):
+    corpus, app, client, first, second, a, b = env
+    sid = client.post('/api/sessions', json={'paper_ids': [a, b]}).json()['id']
+    send(client, sid, 'Explain Atlas method')
+    session = client.get(f'/api/sessions/{sid}').json()
+    prior = session['turns'][-1]
+    prior['message'] = message
+    prior['resolved_query'] = 'Atlas method'
+    prior['result'].pop('task', None)
+    session['turns'].append(dict(prior, status='processing', outcome=None, result=None))
+    decision = app.state.agent.resolver.resolve('Sorry, I meant Beacon.', session, corpus.papers(), [])
+    assert decision['action'] == expected
+    if expected == 'research':
+        assert 'recommend a test' in decision['task'] and 'Beacon' in decision['task']

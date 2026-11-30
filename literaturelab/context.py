@@ -6,6 +6,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .retrieval import normalize_question
+from .session_helpers import _title_list
+
+CORRECTION = r'(?:sorry(?: i meant)?|i meant|rather|instead|(?:and )?what about) (.+)'
 
 
 class Decision(BaseModel):
@@ -52,11 +55,6 @@ def _ambiguous_names(message, papers, scope):
                     names.setdefault(normal, set()).add(paper['id'])
     return set().union(*(ids for name, ids in names.items() if len(ids) > 1 and
                          re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', message)), set())
-
-
-def _title_list(ids, papers):
-    titles = [p['title'] for p in papers if p['id'] in ids]
-    return ', '.join(titles[:5])
 
 
 def _short_paper_reply(message, ids, papers):
@@ -123,8 +121,11 @@ def _carry_query(session, retained, active, papers):
         return None
     query = prior['resolved_query'] or prior['message']
     task = (prior.get('result') or {}).get('task') or prior['message']
+    legacy_correction = re.fullmatch(CORRECTION, normalize_question(task))
+    legacy_reply = legacy_correction[1] if legacy_correction else normalize_question(task)
     if (len(cited) != 1 or len(_mentioned(normalize_question(query), papers)) > 1 or
-            (not (prior.get('result') or {}).get('task') and not _mentioned(normalize_question(task), papers))):
+            (not (prior.get('result') or {}).get('task') and
+             (not _mentioned(normalize_question(task), papers) or _short_paper_reply(legacy_reply, cited, papers)))):
         return None
     title = _title_list(active, papers)
     for paper in papers:
@@ -132,7 +133,7 @@ def _carry_query(session, retained, active, papers):
             for name in sorted(_names(paper), key=len, reverse=True):
                 query = re.sub(re.escape(name), title, query, flags=re.I)
                 task = re.sub(re.escape(name), title, task, flags=re.I)
-    return query, task
+    return (query, task) if max(len(query), len(task)) <= 1200 else None
 
 
 def _continue_pending(normal, message, session, papers, scope, active):
@@ -209,7 +210,7 @@ class ContextResolver:
                 r'\bcompar\w*\b', normal):
             return _result('clarify', reply='Which selected paper or earlier result do you mean?',
                            pending=_pending(message, scope, 'paper'))
-        correction = re.fullmatch(r'(?:sorry(?: i meant)?|i meant|rather|instead|(?:and )?what about) (.+)', normal)
+        correction = re.fullmatch(CORRECTION, normal)
         if active and correction and _short_paper_reply(correction[1], active, papers):
             query = _carry_query(session, retained, active, papers)
             if query:
@@ -226,8 +227,7 @@ class ContextResolver:
             ids = scope
         else:
             ids = set()
-        # Direct questions with an explicit paper, or an unambiguous single-paper
-        # first turn, need no interpretation call.
+        # Explicit-source or unambiguous first-turn questions need no interpretation.
         contextual = bool(history and (singular or re.search(
             r'\b(?:and|that|they|their|more simply|simpler|what about|how much|which did)\b', normal)))
         if ids and not _possible_source_phrase(normal) and ((named and research_hint) or (not contextual and (named or not history or research_hint))):
