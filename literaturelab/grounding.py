@@ -51,6 +51,9 @@ def render_proposal(plan, basis):
 
 def scientific_basis(claim):
     kind, role = claim.get('kind', 'reported'), claim.get('role')
+    if kind == 'proposal' and ('role' in claim or 'basis' in claim or
+                               claim.get('text', '').startswith('Proposed, untested experiment:')):
+        raise ValueError('A canonical public proposal cannot be treated as a draft.')
     if kind == 'proposal' or role == 'proposal':
         plan = Proposal.model_validate(claim.get('proposal'))
         basis = claim.get('text') if kind == 'proposal' else claim.get('basis')

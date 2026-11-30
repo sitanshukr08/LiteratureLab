@@ -72,7 +72,8 @@ class ResearchAgent:
                 return False
         claims = result.get('claims', [])
         checked, rejected = validate_claims(claims, evidence) if claims else ([], [])
-        return bool(claims) and len(checked) == len(claims) and not rejected
+        return (bool(claims) and all(c.get('kind', 'reported') in {'reported', 'inference'} for c in claims)
+                and len(checked) == len(claims) and not rejected)
 
     def _inspect(self, session, ids):
         prior = [t for t in session['turns'][-5:-1] if t['status'] == 'completed'

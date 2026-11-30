@@ -349,3 +349,15 @@ def test_role_sensitive_review_withholds_unsupported_clauses_and_keeps_source_fa
     assert turn['outcome'] == 'partial'
     assert [c['text'] for c in turn['result']['claims']] == [source]
     assert any(c['text'] == bad for c in turn['result']['rejected_claims'])
+
+
+def test_public_canonical_proposal_cannot_be_reinterpreted_as_an_internal_draft():
+    # No new setting number masks this shape attack behind a numeric rejection.
+    canonical = validate_claims([proposal_claim(dict(PLAN, settings=[]))], [SOURCE])[0][0]
+    canonical['kind'] = 'proposal'
+    accepted, rejected = validate_claims([canonical], [SOURCE])
+    assert not accepted and rejected
+    for key in ('role', 'basis'):
+        canonical.pop(key)
+    accepted, rejected = validate_claims([canonical], [SOURCE])
+    assert not accepted and rejected
