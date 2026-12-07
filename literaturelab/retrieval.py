@@ -102,6 +102,20 @@ def _select_evidence(nodes, vectors, query, allowed, target, interpreted, strate
                               re.sub(r'^\d+(?:\.\d+)*[.\s]+', '', nodes[i]['section']).casefold().strip().rstrip('s') == label), None)
                 if index is not None:
                     add(index, max(1, min(320, 1600 // (3 * len(allowed)))))
+    # Keep one mechanism passage per paper even if the coarse search favours evaluation.
+    methods = strategy == 'adaptive' and re.search(
+        r'\b(?:architectur\w*|pipeline|mechanism|method\w*|how .{0,80}work\w*|what .{0,65}happen\w*|why .{0,100}(?:train\w*|optim\w*))\b', interpreted)
+    before_methods = len(selected)
+    if methods and not structural_prior:
+        for pid in sorted(target or allowed):
+            early = (i for i, n in enumerate(nodes) if n['paper_id'] == pid and n['level'] == 'section'
+                     and re.match(r'^[23](?:\.\d+)*[.\s]+', n['section'])
+                     and not re.search(r'related work|experiment|evaluation|dataset|results|discussion', n['section'], re.I))
+            anchor = max(early, key=lambda i: (bool(re.search(r'\bmethods?$', nodes[i]['section'], re.I)),
+                                              float(vectors[i] @ query)), default=None)
+            if anchor is not None:
+                add(anchor, min(240, max(1, 800 // len(target or allowed))))
+    has_method_anchor = len(selected) > before_methods
     # Explicit table references require the caption, headers and neighboring original
     # table blocks, even when numeric-only rows have poor semantic similarity.
     table_numbers = re.findall(r'\btable\s*(\d+)\b', interpreted)
@@ -111,7 +125,7 @@ def _select_evidence(nodes, vectors, query, allowed, target, interpreted, strate
                     and re.match(r'^Table\s*\d+\s*[:.]', n['text'], re.I)]
         if table_numbers:
             table_anchors = [i for i in captions if any(re.match(r'^Table\s*' + re.escape(number) + r'\s*[:.]', nodes[i]['text'], re.I) for number in table_numbers)]
-        elif re.search(r'\b(?:how much|better|worse|highest|lowest|scores?|percent|percentage|accuracy|f1)\b', interpreted):
+        elif (not methods or re.search(r'\b(?:how much|percent\w*|f1)\b', interpreted)) and re.search(r'\b(?:how much|better|worse|highest|lowest|scores?|percent|percentage|accuracy|f1)\b', interpreted):
             appendix_requested = bool(re.search(r'\bappendix|appendices|ablation|additional models\b', interpreted))
             table_anchors = sorted(captions, key=lambda i: (
                 bool(re.match(r'^(?:Appendix\s+)?[A-Z](?:\.\d+)*[.\s]+', nodes[i]['section'])) and not appendix_requested,
@@ -136,7 +150,7 @@ def _select_evidence(nodes, vectors, query, allowed, target, interpreted, strate
         if len(selected) >= (6 if resolution == 'section' else 10):
             break
         add(index)
-    prior = 'table' if table_anchors else 'overview' if structural_prior else None
+    prior = 'table' if table_anchors else 'overview' if structural_prior else 'method' if has_method_anchor else None
     return selected, used, excerpts, truncations, table_context_map, prior
 
 

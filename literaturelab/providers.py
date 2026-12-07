@@ -88,7 +88,7 @@ class Groq:
                         error = parsed_error.get('error', {}) if isinstance(parsed_error, dict) else {}
                         error = error if isinstance(error, dict) else {}
                         code = str(error.get('code', ''))
-                        self.last_failure = {'http_status':status, 'code':code if code in {'json_validate_failed','rate_limit_exceeded','invalid_api_key','model_not_found','insufficient_quota'} else 'provider-error'}
+                        self.last_failure = {'http_status':status, 'code':code if code in {'json_validate_failed','invalid_json_schema','rate_limit_exceeded','invalid_api_key','model_not_found','insufficient_quota'} else 'provider-error'}
                     except ValueError:
                         self.last_failure = {'http_status':status,'code':'unreadable-response'}
                 if status == 400 and self.last_failure.get('code') == 'json_validate_failed' and attempt < 2:
@@ -119,6 +119,10 @@ class Groq:
                 raise ProviderError('Groq rejected the API key or model access. Update .env and restart.', 503, fallback_allowed=True)
             if status == 429:
                 raise ProviderError('Groq free-tier quota reached. Wait for the limit to reset and retry.', 429, fallback_allowed=True)
+            if status == 400 and self.last_failure['code'] == 'json_validate_failed':
+                raise ProviderError('Groq returned an invalid structured answer. No unverified answer was saved.')
+            if status == 400 and self.last_failure['code'] == 'invalid_json_schema':
+                raise ProviderError('Groq rejected the structured schema.')
             raise ProviderError('Groq could not complete this request. Retry later.', 502, fallback_allowed=status in {500, 502, 503, 504})
 
 

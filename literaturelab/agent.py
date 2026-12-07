@@ -26,6 +26,8 @@ def _failure_code(error):
         return 'provider_quota'
     if 'declined' in message:
         return 'provider_refusal'
+    if 'rejected the structured schema' in message:
+        return 'provider_schema'
     if 'invalid structured' in message or 'output limit' in message or 'complete answer' in message:
         return 'provider_invalid'
     if 'timed out' in message:
