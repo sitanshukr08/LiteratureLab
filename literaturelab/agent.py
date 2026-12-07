@@ -5,7 +5,7 @@ import time
 from pydantic import ValidationError
 
 from .common import InputError
-from .context import ContextResolver, _mentioned
+from .context import COMPARISON, CONTEXT_PAPER, ContextResolver, _comparison_gap, _paper_refs
 from .grounding import validate_claims
 from .providers import ProviderError, ProviderRouter
 from .retrieval import normalize_question
@@ -162,11 +162,15 @@ class ResearchAgent:
 
     def _relevant_history(self, session, message, papers):
         scope = set(session['available_paper_ids'])
-        named = _mentioned(normalize_question(message), papers) & scope
+        normal = normalize_question(message)
+        refs = _paper_refs(normal, papers)
+        named = set().union(*refs.values()) & scope
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
         pending = session['context'].get('pending')
         if isinstance(pending, dict) and pending.get('reason') == 'unavailable':
             retained |= set(pending.get('candidate_paper_ids', [])) & scope
+        if len(named) == 1 and re.search(COMPARISON, normal) and (re.search(CONTEXT_PAPER, normal) or _comparison_gap(normal, refs)):
+            named |= retained
         target = named or retained or scope
 
         def relevant(prior):
