@@ -12,6 +12,7 @@ FAILURE_MESSAGES = {
     'provider_auth': 'Provider authentication failed. Check local configuration and restart.',
     'provider_timeout': 'Provider request timed out. Check internet access and retry.',
     'provider_refusal': 'The provider declined this request.',
+    'provider_schema': 'The provider rejected the structured request schema.',
     'provider_invalid': 'The provider returned an invalid structured response.',
     'source_unavailable': 'A selected source is no longer available.',
     'interrupted': 'Interrupted by application restart. Retry this turn.',

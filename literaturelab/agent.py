@@ -5,11 +5,12 @@ import time
 from pydantic import ValidationError
 
 from .common import InputError
-from .context import ContextResolver, _mentioned
+from .context import COMPARISON, CONTEXT_PAPER, ContextResolver, _paper_refs
 from .grounding import validate_claims
 from .providers import ProviderError, ProviderRouter
 from .retrieval import normalize_question
 from .session_helpers import bounded_history_window
+from .synthesis import GUARD_VERSION
 
 
 class TurnFailure(Exception):
@@ -26,6 +27,8 @@ def _failure_code(error):
         return 'provider_quota'
     if 'declined' in message:
         return 'provider_refusal'
+    if 'rejected the structured schema' in message:
+        return 'provider_schema'
     if 'invalid structured' in message or 'output limit' in message or 'complete answer' in message:
         return 'provider_invalid'
     if 'timed out' in message:
@@ -58,7 +61,7 @@ class ResearchAgent:
         with self.corpus.db() as db:
             return self.sessions._available_ids_in_db(db)
 
-    def _valid_evidence(self, result, ids):
+    def _valid_evidence(self, result, ids, *, legacy=False):
         evidence = result.get('evidence', [])
         nodes = {n['id']: n for n in self.corpus.nodes()}
         if not evidence or not set(ids) <= self._available():
@@ -71,7 +74,8 @@ class ResearchAgent:
                     not set(item.get('pages', [])) <= set(node['pages'])):
                 return False
         claims = result.get('claims', [])
-        checked, rejected = validate_claims(claims, evidence) if claims else ([], [])
+        originals = [dict(item, spans=nodes[item['id']].get('spans')) for item in evidence]
+        checked, rejected = validate_claims(claims, originals, legacy=legacy)
         return (bool(claims) and all(c.get('kind', 'reported') in {'reported', 'inference'} for c in claims)
                 and len(checked) == len(claims) and not rejected)
 
@@ -93,15 +97,17 @@ class ResearchAgent:
                          'evidence': [e for e in result['evidence'] if e['citation_id'] in cited_ids],
                          'reply': 'These are the original passages supporting the earlier answer.'}
             if not self._valid_evidence(displayed, used):
-                return {'outcome': 'abstain', 'result': {
-                    'claims': [], 'reply': 'The original supporting passage cannot be revalidated.'}}
+                if result.get('guard_version') == GUARD_VERSION or not self._valid_evidence(displayed, used, legacy=True):
+                    return {'outcome': 'abstain', 'result': {
+                        'claims': [], 'reply': 'The original supporting passage cannot be revalidated.'}}
+                displayed.update(legacy_evidence=True, reply='Legacy evidence. Open the original PDF pages.',
+                                 verification_note='The saved excerpt may join separate blocks and is not a verified continuous quotation.')
             return {'outcome': 'inspect', 'result': displayed, 'paper_ids': list(used)}
         return {'outcome': 'clarify', 'result': {
             'claims': [], 'reply': 'Which earlier answer would you like to inspect?'}}
 
     def _finish(self, turn, decision, outcome, result, query=None):
-        context = {'referent_paper_ids': decision['paper_ids'] if decision['action'] == 'research' or outcome in {'answer', 'partial', 'inspect'} else [],
-                   'pending': decision.get('pending')}
+        context = {'referent_paper_ids': decision['paper_ids'], 'pending': decision.get('pending')}
         if (decision['action'] != 'research' and outcome not in {'answer', 'partial', 'inspect'}) or (outcome == 'inspect' and decision.get('preserve_referents')):
             session = self.sessions.get_session(turn['session_id'])
             current = session['context']
@@ -112,7 +118,7 @@ class ResearchAgent:
                                       if lost else current.get('pending'))
         with self.corpus.lock:
             if outcome in {'answer', 'partial', 'inspect'} and result.get('claims'):
-                if not self._valid_evidence(result, decision['paper_ids']):
+                if not self._valid_evidence(result, decision['paper_ids'], legacy=outcome == 'inspect' and result.get('legacy_evidence', False)):
                     raise InputError('A selected source is no longer available.')
             return self.sessions.complete_turn(turn['session_id'], turn['id'], expected_attempt=turn['attempt'],
                                                outcome=outcome, result=result, resolved_query=query, context=context)
@@ -160,11 +166,15 @@ class ResearchAgent:
 
     def _relevant_history(self, session, message, papers):
         scope = set(session['available_paper_ids'])
-        named = _mentioned(normalize_question(message), papers) & scope
+        normal = normalize_question(message)
+        refs = _paper_refs(normal, papers)
+        named = set().union(*refs.values()) & scope
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
         pending = session['context'].get('pending')
         if isinstance(pending, dict) and pending.get('reason') == 'unavailable':
             retained |= set(pending.get('candidate_paper_ids', [])) & scope
+        if len(named) == 1 and re.search(COMPARISON, normal) and re.search(CONTEXT_PAPER, normal):
+            named |= retained
         target = named or retained or scope
 
         def relevant(prior):
