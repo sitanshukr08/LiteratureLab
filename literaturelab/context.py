@@ -55,15 +55,17 @@ def _paper_refs(message, papers):
             if not any(a <= span[0] and span[1] <= b and span != (a, b) for a, b in hits)}
 
 
-def _mentioned(message, papers):
-    return set().union(*_paper_refs(message, papers).values())
-
-
-def _comparison_gap(normal, refs):
+def _comparison_gap(normal, refs, keyword_end, message):
     for start, end in sorted(refs, reverse=True):
         normal = normal[:start] + '#' * (end - start) + normal[end:]
-    parts = re.split(r'\b(?:with|against|versus|vs|and|to)\b', normal, maxsplit=1)
-    return len(parts) > 1 and any('#' not in part and re.search(r'\b(?:paper|study|document)\b', part) for part in parts)
+    clause = normal[keyword_end:].split('.', 1)[0]
+    parts = re.split(r'\b(?:with|against|versus|vs|and|to)\b', clause)
+    capitals = {normalize_question(word) for word in re.findall(r'\b[A-Z][\w-]+', message)}
+    gaps = [p.strip().removeprefix('between ').removeprefix('the ') for p in parts if '#' not in p and p.strip()]
+    candidates = [(p, len(words) == 1 or words[0] in capitals or re.search(r'\b(?:paper|study|document)\b', p))
+                  for p in gaps if (words := p.split())]
+    if len(parts) > 1 and (refs or sum(bool(likely) for _, likely in candidates) > 1):
+        return next(((p, likely) for p, likely in candidates if len(parts) == 2 or likely), None)
 
 
 def _short_paper_reply(message, ids, papers):
@@ -94,12 +96,10 @@ def _local_route(normal, message, session, scope):
     if re.search(r'\b(?:read|interpret) (?:the )?(?:graph|plot|diagram)\b|\bexact plotted values\b', normal):
         return _result('abstain', reply='I cannot establish exact visual values from a text-only PDF analysis.')
     if not scope:
-        if re.search(r'\b(?:source|evidence|quote|passage)\b', normal) and session['unavailable_paper_ids']:
+        reply = 'Select an available paper before asking a research question.'
+        if session['unavailable_paper_ids'] and re.search(r'\b(?:source|evidence|quote|passage)\b', normal):
             reply = 'The original source was removed. Restore it or select an available paper.'
-        else:
-            reply = 'Select an available paper before asking a research question.'
         return _result('clarify', reply=reply, pending=_pending(message, [], 'selection'))
-    return None
 
 
 def _unknown_source_reference(normal):
@@ -115,22 +115,21 @@ def _possible_source_phrase(normal):
         or re.search(r'\b(?:tell me about|what about)\s+[a-z][\w-]*$', normal))
 
 
-def _carry_query(session, retained, active, papers):
+def _carry_query(session, active, papers):
     prior = next((t for t in reversed(session.get('turns', [])[-5:-1])
-                  if t['status'] == 'completed' and t['outcome'] in {'answer', 'partial'}), None)
-    if prior is None:
-        return None
-    cited = {ref.get('paper_id') for claim in (prior.get('result') or {}).get('claims', [])
+                  if t['status'] == 'completed' and t['outcome'] in {'answer', 'partial'}), {})
+    result = prior.get('result') or {}
+    cited = {ref.get('paper_id') for claim in result.get('claims', [])
              for ref in claim.get('evidence', [])}
     if not cited or not cited <= set(session['available_paper_ids']):
         return None
     query = prior['resolved_query'] or prior['message']
-    task = (prior.get('result') or {}).get('task') or prior['message']
+    task = result.get('task') or prior['message']
     legacy_correction = re.fullmatch(CORRECTION, normalize_question(task))
     legacy_reply = legacy_correction[1] if legacy_correction else normalize_question(task)
-    if (len(cited) != 1 or len(_mentioned(normalize_question(query), papers)) > 1 or
-            (not (prior.get('result') or {}).get('task') and
-             (not _mentioned(normalize_question(task), papers) or _short_paper_reply(legacy_reply, cited, papers)))):
+    if (len(cited) != 1 or len(set().union(*_paper_refs(normalize_question(query), papers).values())) > 1 or
+            (not result.get('task') and
+             (not _paper_refs(normalize_question(task), papers) or _short_paper_reply(legacy_reply, cited, papers)))):
         return None
     title = _title_list(active, papers)
     names = sorted({name for p in papers if p['id'] in cited for name in _names(p)}, key=len, reverse=True)
@@ -139,25 +138,27 @@ def _carry_query(session, retained, active, papers):
     return (query, task) if max(len(query), len(task)) <= 1200 else None
 
 
-def _continue_pending(normal, message, session, papers, scope, active, ambiguous):
-    previous = session['context'].get('pending')
-    if not isinstance(previous, dict):
+def _continue_pending(normal, previous, papers, scope, active):
+    if not isinstance(previous, dict) or previous.get('reason') == 'unavailable':
         return None
-    if previous.get('reason') == 'unavailable':
-        return None
+    reason, query = previous.get('reason'), previous.get('query', '')
     candidates = set(previous.get('candidate_paper_ids', []))
-    short = active and len(active) == 1 and _short_paper_reply(normal, active, papers)
-    if previous.get('reason') == 'paper':
-        if short and active <= candidates and not ambiguous:
-            return _result('research', previous.get('query', ''), active, task=previous.get('original_message'))
-        return None
-    continuation = re.fullmatch(r'(?:ok|okay|now|done|please|go ahead)(?: now)?(?: compare(?: methods)?)?', normal)
-    if not short and not continuation:
-        return None
-    if short or not candidates or not candidates <= scope:
-        return _result('clarify', reply='Select every required source and confirm the complete pending task.',
-                       pending=previous)
-    return _result('research', previous.get('query', ''), candidates, task=previous.get('original_message'))
+    named_reply = active and _short_paper_reply(normal, active, papers)
+    short = named_reply and len(active) == 1 and active <= scope
+    confirm = re.fullmatch(r'(?:ok|okay|now|done|please|go ahead)(?: now)?(?: compare(?: methods)?)?', normal)
+    if reason == 'paper' and short and active <= candidates:
+        return _result('research', query, active, task=previous.get('original_message'))
+    if reason == 'comparison' and (named_reply or confirm):
+        if short and candidates <= scope and not active & candidates:
+            if candidates:
+                query = f'Compare {_title_list(active | candidates, papers)} for the following task. {query}'
+                return _result('research', query[:1200], active | candidates, task=previous.get('original_message'))
+            previous = dict(previous, candidate_paper_ids=list(active))
+        return _result('clarify', reply='Keep the original sources selected and name the missing comparison paper.', pending=previous)
+    if reason == 'selection' and (short or confirm):
+        if confirm and not short and candidates and candidates <= scope:
+            return _result('research', query, candidates, task=previous.get('original_message'))
+        return _result('clarify', reply='Select every required source and confirm the complete pending task.', pending=previous)
 
 
 class ContextResolver:
@@ -169,23 +170,23 @@ class ContextResolver:
         named = set().union(*refs.values())
         active = named & scope
         outside = set().union(*(ids for ids in refs.values() if not ids & scope))
-        ambiguous = set().union(*(ids & scope for ids in refs.values() if len(ids & scope) > 1))
-        comparing = bool(re.search(COMPARISON, normal))
+        matches = [ids & scope for ids in refs.values()]
+        ambiguous = set().union(*(ids for ids in matches if len(ids) > 1))
+        comparing = re.search(COMPARISON, normal)
         all_selected = comparing and re.search(r'\b(?:all (?:the )?(?:selected )?(?:papers|studies|sources)|all (?:the )?selected)\b', normal)
-        contextual_pair = comparing and bool(re.search(CONTEXT_PAPER, normal))
+        contextual_pair = comparing and re.search(CONTEXT_PAPER, normal)
         retained = set(session['context'].get('referent_paper_ids', [])) & scope
         previous = session['context'].get('pending')
         if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
             retained |= set(previous.get('candidate_paper_ids', [])) & scope
-        if pending := _continue_pending(normal, message, session, papers, scope, active, ambiguous):
+        if pending := _continue_pending(normal, previous, papers, scope, named if outside else active):
             return pending
+        lost = set(session.get('unavailable_referent_paper_ids', []))
         local = _local_route(normal, message, session, scope)
         if local and local['action'] != 'clarify':
             if local['action'] == 'social':
-                lost = session.get('unavailable_referent_paper_ids', [])
                 local['pending'] = (_pending('', lost, 'unavailable') if lost else session['context'].get('pending'))
             return local
-        lost = set(session.get('unavailable_referent_paper_ids', []))
         if isinstance(previous, dict) and previous.get('reason') == 'unavailable':
             lost |= set(previous.get('candidate_paper_ids', [])) - scope
         singular = bool(re.search(r'\b(?:it|its|(?:this|that) paper)\b', normal))
@@ -195,16 +196,15 @@ class ContextResolver:
                            pending=_pending(message, lost, 'unavailable'))
         if local:
             return local
+        pair = active | retained if contextual_pair and len(retained) == 1 else active
+        gap = comparing and not all_selected and pair == active and _comparison_gap(normal, refs, comparing.end(), message)
         if ambiguous:
+            established = set().union(*(ids for ids in matches if len(ids) == 1)) if comparing else set()
             return _result('clarify', reply='Which selected paper do you mean: ' + _title_list(ambiguous, papers) + '?',
-                           pending=_pending(message, ambiguous, 'paper'))
-        research_hint = bool(re.search(r'\b(?:paper|study|method|result|limit|evidence|source|explain|introduc|compare|score|accuracy|retriev|claim)\w*\b', normal))
+                           pending=_pending(message, established or ambiguous, 'comparison' if established else 'paper', message))
         if outside:
-            return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers),
-                           pending=_pending(message, active | outside, 'selection'))
-        if not named and not comparing and _unknown_source_reference(normal):
-            return _result('clarify', reply='Which selected paper do you mean?',
-                           pending=_pending(message, scope, 'paper'))
+            pending = _pending(message, pair | outside, 'comparison' if gap else 'selection', message)
+            return _result('clarify', reply='Select the requested paper in this session first: ' + _title_list(outside, papers), pending=pending)
         if re.search(r'\b(?:where did (?:you|that)|show (?:me )?(?:that |the )?(?:original )?(?:source|evidence|quote|citation)|'
                      r'^(?:(?:can|could|may|would) (?:i|we|you) |please )?(?:inspect|view|see)\b.{0,60}\b(?:answers?|results?|claims?|passages?|evidence|sources?|quotes?|citations?)|'
                      r'original (?:source|passage|evidence))\b', normal):
@@ -213,23 +213,20 @@ class ContextResolver:
             choices = retained or scope
             return _result('clarify', reply='Which paper do you mean: ' + _title_list(choices, papers) + '?',
                            pending=_pending(message, choices, 'paper'))
-        if not active and not retained and len(scope) > 1 and contextual_reference and not re.search(
-                r'\bcompar\w*\b', normal):
+        if not comparing and (not named and _unknown_source_reference(normal) or
+                              not active and not retained and len(scope) > 1 and contextual_reference):
             return _result('clarify', reply='Which selected paper or earlier result do you mean?',
                            pending=_pending(message, scope, 'paper'))
         correction = re.fullmatch(CORRECTION, normal)
         if active and correction and _short_paper_reply(correction[1], active, papers):
-            query = _carry_query(session, retained, active, papers)
+            query = _carry_query(session, active, papers)
             if query:
                 return _result('research', query[0], active, task=query[1])
             return _result('clarify', reply='What would you like to ask about ' + _title_list(active, papers) + '?',
                            pending=_pending(message, active, 'paper'))
-        pair = active | retained if contextual_pair and len(retained) == 1 else active
-        gap = comparing and not all_selected and len(pair) < 2 and _comparison_gap(normal, refs)
-        ids = scope if all_selected else pair or (retained if comparing or len(retained) == 1 else set())
-        if not ids and (comparing or len(scope) == 1):
-            ids = scope
-        # Explicit-source or unambiguous first-turn questions need no interpretation.
+        implicit = retained if comparing or len(retained) == 1 else set()
+        ids = scope if all_selected else pair or implicit or (scope if comparing or len(scope) == 1 else set())
+        research_hint = re.search(r'\b(?:paper|study|method|result|limit|evidence|source|explain|introduc|compare|score|accuracy|retriev|claim)\w*\b', normal)
         contextual = bool(history and (singular or re.search(
             r'\b(?:and|that|they|their|more simply|simpler|what about|how much|which did)\b', normal)))
         if ids and not gap and not _possible_source_phrase(normal) and (
@@ -237,9 +234,9 @@ class ContextResolver:
                 or (not contextual and (named or not history or research_hint))):
             title = _title_list(ids, papers)
             return _result('research', message if named else f'{message} ({title})', ids)
-        if provider is None:
-            return None
-        return self._model_resolve(message, papers, history, provider, scope, retained, active, comparing, gap)
+        if provider is not None:
+            return self._model_resolve(message, papers, history, provider, scope, retained,
+                                       scope if all_selected else pair, comparing, gap)
 
     def _model_resolve(self, message, papers, history, provider, scope, retained, named, comparing, gap):
         prompt = {'message': message, 'history': history,
@@ -259,16 +256,22 @@ class ContextResolver:
         normal = normalize_question(message)
         source = normalize_question(decision.source_name)
         matched = {p['id'] for p in papers if source and source in _names(p)}
-        if (not proposed <= scope or source and not named and (len(matched) != 1 or not matched <= scope)
-                or gap and (len(matched - named) != 1 or not matched <= scope
-                            or not re.search(r'(?<!\w)' + re.escape(source) + r'(?!\w)', normal))):
+        if gap:
+            operand, apparent_source = gap
+            verified = len(matched - named) == 1 and matched <= scope and re.search(
+                r'(?<!\w)' + re.escape(source) + r'(?!\w)', operand)
+            if not named or not proposed <= scope or decision.action != 'research' or ((source or apparent_source) and not verified):
+                return _result('clarify', reply='Which selected paper is the missing comparison participant?',
+                               pending=_pending(message, named, 'comparison', message))
+            named = named | matched if verified else named
+        clarification_reason = 'selection' if len(named) > 1 else 'paper'
+        if not proposed <= scope or (source and not named and (len(matched) != 1 or not matched <= scope)):
             return _result('clarify', reply='Which selected paper do you mean?',
-                           pending=_pending(decision.query or message, scope, 'paper', message))
-        if gap or source and not named:
-            proposed = named | matched
+                           pending=_pending(decision.query or message, named or scope, clarification_reason, message))
+        proposed = named or (matched if source else proposed)
         if named and decision.action in {'social', 'redirect'}:
             return _result('clarify', reply='What would you like to ask about ' + _title_list(named, papers) + '?',
-                           pending=_pending(message, named, 'paper'))
+                           pending=_pending(message, named, clarification_reason, message))
         if decision.action == 'social':
             return _result('social', reply='Hello. Ask me about your selected research papers.')
         if decision.action == 'redirect':
@@ -283,17 +286,12 @@ class ContextResolver:
             reply = ('Which paper do you mean: ' + _title_list(choices, papers) + '?' if len(choices) > 1
                      else 'Which research point in ' + _title_list(choices, papers) + ' do you mean?')
             return _result('clarify', reply=reply,
-                           pending=_pending(decision.query or message, choices, 'paper', message))
-        if named:
-            proposed = proposed | named if comparing else named
-        elif comparing and len(retained) > 1 or len(retained) == 1 and not comparing and re.search(
-                r'\b(?:it|its|(?:this|that) paper|that|simpler|more simply)\b', normal):
+                           pending=_pending(decision.query or message, choices, clarification_reason, message))
+        if not named and (comparing and len(retained) > 1 or len(retained) == 1 and not comparing and re.search(
+                r'\b(?:it|its|(?:this|that) paper|that|simpler|more simply)\b', normal)):
             proposed = retained
-        if not proposed:
-            return _result('clarify', reply='Which selected paper do you mean?',
-                           pending=_pending(decision.query or message, scope, 'paper', message))
-        if decision.action == 'research' and not decision.query.strip():
-            return _result('clarify', reply='What would you like to ask about that paper?',
-                           pending=_pending(message, proposed, 'paper'))
+        if not proposed or decision.action == 'research' and not decision.query.strip():
+            reply = 'What would you like to ask about that paper?' if proposed else 'Which selected paper do you mean?'
+            return _result('clarify', reply=reply, pending=_pending(decision.query or message, proposed or scope, clarification_reason, message))
         # Only the explicit source-inspection route may reuse an earlier answer.
         return _result('research', decision.query or message, proposed, task=message)

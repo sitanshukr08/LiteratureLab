@@ -159,8 +159,8 @@ def grounding_issue(text, refs, kind='reported'):
     return None
 
 
-def locate_quote_pages(source, quote):
-    """Map an exact quote to original blocks, allowing legacy continuous cross-page passages."""
+def locate_quote_pages(source, quote, *, legacy=False):
+    """Locate indexed text; historical inspection may locate a join without certifying continuity."""
     spans = source.get('spans')
     if not spans:
         return source['pages'] if len(source['pages']) == 1 else []
@@ -172,20 +172,17 @@ def locate_quote_pages(source, quote):
         offsets.append((cursor, cursor + len(part), span['pages']))
         cursor += len(part) + 1
     pages, start = set(), 0
-    while True:
-        position = joined.find(needle, start)
-        if position < 0:
-            break
+    while (position := joined.find(needle, start)) >= 0:
         end = position + len(needle)
         touched = [(left, right, ids) for left, right, ids in offsets if left < end and right > position]
         match_pages = {page for _, _, ids in touched for page in ids}
-        if len(touched) == 1 or len(match_pages) > 1:
+        if len(touched) == 1 or len(match_pages) > 1 or legacy:
             pages.update(match_pages)
         start = position + 1
     return sorted(pages)
 
 
-def validate_claims(claims, evidence):
+def validate_claims(claims, evidence, *, legacy=False):
     by_id = {node['citation_id']: node for node in evidence}
     accepted, rejected = [], []
     for claim in claims[:10]:
@@ -199,7 +196,7 @@ def validate_claims(claims, evidence):
             reason = 'Claim lacks text or supporting references.'
         requested_refs = list(claim.get('evidence', []))
         included = {(ref.get('id'), ref.get('quote')) for ref in requested_refs}
-        for ref in list(requested_refs):
+        for ref in ([] if legacy else list(requested_refs)):
             for context_id in by_id.get(ref.get('id'), {}).get('context_ids', []):
                 context = by_id.get(context_id)
                 spans = source_spans(context['text'], context.get('spans')) if context else []
@@ -214,8 +211,9 @@ def validate_claims(claims, evidence):
             elif len(quote) < 12 or len(quote.split()) > 45 or quote.casefold() not in normalize(source['text']).casefold():
                 reason = 'Supporting quote is absent from the source or outside the quote budget.'
             else:
-                quote_pages = locate_quote_pages(source, quote)
-                if not quote_pages:
+                quote_pages = locate_quote_pages(source, quote, legacy=legacy)
+                if not quote_pages or ((legacy or 'pages' in ref) and (ref.get('pages') != quote_pages or
+                        ref.get('paper_id') != source['paper_id'] or ref.get('node_id') != source['id'])):
                     reason = 'The quoted passage could not be located on its original PDF pages.'
                     continue
                 refs.append({'id': ref['id'], 'quote': quote, 'node_id': source['id'], 'paper_id': source['paper_id'],
